@@ -40,7 +40,10 @@ export class AuctionsController {
   ) {}
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Create a new auction', description: 'Creates an auction listing. The authenticated user becomes the seller.' })
+  @ApiOperation({
+    summary: 'Create a new auction',
+    description: 'Creates an auction listing. The authenticated user becomes the seller.',
+  })
   @ApiResponse({ status: 201, description: 'Auction created successfully.' })
   @ApiResponse({ status: 400, description: 'Invalid input (e.g. end time in the past).' })
   @UseGuards(JwtAuthGuard)
@@ -52,7 +55,10 @@ export class AuctionsController {
     return this.auctionsService.create(createAuctionDto, user.id);
   }
 
-  @ApiOperation({ summary: 'List all auctions', description: 'Returns a paginated, filterable list of auctions.' })
+  @ApiOperation({
+    summary: 'List all auctions',
+    description: 'Returns a paginated, filterable list of auctions.',
+  })
   @ApiResponse({ status: 200, description: 'Paginated auction list.' })
   @Get()
   async findAll(@Query() query: QueryAuctionDto) {
@@ -60,7 +66,10 @@ export class AuctionsController {
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: "Get current user's auctions", description: 'Returns the auctions created by the currently authenticated user.' })
+  @ApiOperation({
+    summary: "Get current user's auctions",
+    description: 'Returns the auctions created by the currently authenticated user.',
+  })
   @ApiQuery({ name: 'limit', required: false, example: '4' })
   @UseGuards(JwtAuthGuard)
   @Get('mine')
@@ -69,7 +78,11 @@ export class AuctionsController {
   }
 
   @ApiOperation({ summary: 'Get a single auction by ID' })
-  @ApiParam({ name: 'id', description: 'Auction UUID', example: '3fa85f64-5717-4562-b3fc-2c963f66afa6' })
+  @ApiParam({
+    name: 'id',
+    description: 'Auction UUID',
+    example: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+  })
   @ApiResponse({ status: 200, description: 'Auction found.' })
   @ApiResponse({ status: 404, description: 'Auction not found.' })
   @UseGuards(OptionalJwtAuthGuard)
@@ -104,7 +117,10 @@ export class AuctionsController {
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Update an auction', description: 'Only the auction creator can update. Cannot update active/ended auctions.' })
+  @ApiOperation({
+    summary: 'Update an auction',
+    description: 'Only the auction creator can update. Cannot update active/ended auctions.',
+  })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
   @Patch(':id')
@@ -124,19 +140,22 @@ export class AuctionsController {
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Delete an auction', description: 'Auction creator or admin can delete. Cannot delete active auctions with bids.' })
+  @ApiOperation({
+    summary: 'Delete an auction',
+    description: 'Auction creator or admin can delete. Cannot delete active auctions with bids.',
+  })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Delete(':id')
-  async remove(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser() user: User,
-  ): Promise<void> {
+  async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User): Promise<void> {
     return this.auctionsService.remove(id, user.id, user.role);
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Manually end an auction early', description: 'Seller can end their own auction before the scheduled end time.' })
+  @ApiOperation({
+    summary: 'Manually end an auction early',
+    description: 'Seller can end their own auction before the scheduled end time.',
+  })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/end')
@@ -149,7 +168,10 @@ export class AuctionsController {
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Mark auction as paid', description: 'Auction winner confirms payment. Updates payment status.' })
+  @ApiOperation({
+    summary: 'Mark auction as paid',
+    description: 'Auction winner confirms payment. Updates payment status.',
+  })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/pay')

@@ -10,7 +10,9 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let gateway: AuctionsGateway;
 
   const auctionsService = {
-    placeBid: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', currentPrice: 200 }),
+    placeBid: jest
+      .fn()
+      .mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', currentPrice: 200 }),
   };
 
   beforeEach(async () => {

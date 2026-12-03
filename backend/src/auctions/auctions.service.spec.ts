@@ -389,5 +389,43 @@ describe('AuctionsService', () => {
         service.update('auction-1', { title: 'Brick Instead' }, 'seller-1'),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('should emit NEW_BID notification to seller on valid bid', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              id: 'bidder-1',
+              name: 'Bidder',
+              avatarUrl: null,
+              isActive: true,
+            })
+            .mockResolvedValueOnce(auction)
+            .mockResolvedValueOnce(null),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(auction);
+
+      await service.placeBid('auction-1', 'bidder-1', 100);
+      expect(notificationsService.create).toHaveBeenCalledWith(
+        'seller-1',
+        'new_bid',
+        expect.stringContaining('New bid of $100.00'),
+        'auction-1',
+      );
+    });
   });
 });

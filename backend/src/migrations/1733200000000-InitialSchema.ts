@@ -116,8 +116,12 @@ export class InitialSchema1733200000000 implements MigrationInterface {
         CONSTRAINT "FK_auctions_creator" FOREIGN KEY ("creatorId") REFERENCES "users"("id") ON DELETE NO ACTION
       )
     `);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_auctions_status_endTime" ON "auctions" ("status", "endTime")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "idx_auction_created_at" ON "auctions" ("createdAt")`);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_auctions_status_endTime" ON "auctions" ("status", "endTime")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "idx_auction_created_at" ON "auctions" ("createdAt")`,
+    );
 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "bids" (
@@ -132,9 +136,15 @@ export class InitialSchema1733200000000 implements MigrationInterface {
         CONSTRAINT "FK_bids_auction" FOREIGN KEY ("auctionId") REFERENCES "auctions"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_bids_auction_amount" ON "bids" ("auctionId", "amount")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_bids_auction_createdAt" ON "bids" ("auctionId", "createdAt")`);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_bids_bidder_createdAt" ON "bids" ("bidderId", "createdAt")`);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_bids_auction_amount" ON "bids" ("auctionId", "amount")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_bids_auction_createdAt" ON "bids" ("auctionId", "createdAt")`,
+    );
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_bids_bidder_createdAt" ON "bids" ("bidderId", "createdAt")`,
+    );
 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "follows" (
@@ -193,7 +203,9 @@ export class InitialSchema1733200000000 implements MigrationInterface {
         CONSTRAINT "FK_notifications_user" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_notifications_user_isRead" ON "notifications" ("userId", "isRead")`);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_notifications_user_isRead" ON "notifications" ("userId", "isRead")`,
+    );
 
     await queryRunner.query(`
       CREATE TABLE IF NOT EXISTS "chat_messages" (
@@ -207,7 +219,9 @@ export class InitialSchema1733200000000 implements MigrationInterface {
         CONSTRAINT "FK_chat_sender" FOREIGN KEY ("senderId") REFERENCES "users"("id") ON DELETE CASCADE
       )
     `);
-    await queryRunner.query(`CREATE INDEX IF NOT EXISTS "IDX_chat_auction_createdAt" ON "chat_messages" ("auctionId", "createdAt")`);
+    await queryRunner.query(
+      `CREATE INDEX IF NOT EXISTS "IDX_chat_auction_createdAt" ON "chat_messages" ("auctionId", "createdAt")`,
+    );
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {

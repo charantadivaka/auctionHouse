@@ -18,7 +18,10 @@ describe('RatingsService (P1/P2 SQL aggregation)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         RatingsService,
-        { provide: getRepositoryToken(Rating), useValue: { findAndCount: jest.fn(), findOne: jest.fn() } },
+        {
+          provide: getRepositoryToken(Rating),
+          useValue: { findAndCount: jest.fn(), findOne: jest.fn() },
+        },
         { provide: getRepositoryToken(User), useValue: {} },
         { provide: getRepositoryToken(Auction), useValue: {} },
         { provide: DataSource, useValue: dataSource },

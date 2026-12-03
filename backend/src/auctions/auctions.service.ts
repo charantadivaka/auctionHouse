@@ -160,8 +160,7 @@ export class AuctionsService {
     }
 
     if (seller) {
-      const isUuid =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seller);
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seller);
       if (isUuid) {
         qb.andWhere('creator.id = :seller', { seller });
       } else {
@@ -206,10 +205,7 @@ export class AuctionsService {
         });
         break;
       case 'most_bids':
-        qb.orderBy(
-          '(SELECT COUNT(*) FROM bids WHERE bids."auctionId" = auction.id)',
-          'DESC',
-        );
+        qb.orderBy('(SELECT COUNT(*) FROM bids WHERE bids."auctionId" = auction.id)', 'DESC');
         break;
       case 'most_viewed':
         qb.orderBy('auction.viewCount', 'DESC');
@@ -315,9 +311,7 @@ export class AuctionsService {
         (updateDto.videoUrl !== undefined && updateDto.videoUrl !== auction.videoUrl) ||
         categoryChanged
       ) {
-        throw new BadRequestException(
-          'Cannot modify listing details after bids have been placed',
-        );
+        throw new BadRequestException('Cannot modify listing details after bids have been placed');
       }
     }
 
@@ -461,6 +455,7 @@ export class AuctionsService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
     let outbidUserId: string | null = null;
+    let sellerId: string | null = null;
     let auctionTitle = '';
     let prevEndTimeMs: number | null = null;
     let extendedEndTimeMs: number | null = null;
@@ -491,6 +486,7 @@ export class AuctionsService {
         throw new BadRequestException('You cannot bid on your own auction');
 
       auctionTitle = auction.title;
+      sellerId = auction.creator.id;
 
       const highestBid = await queryRunner.manager.findOne(Bid, {
         where: { auction: { id: auctionId } },
@@ -559,9 +555,7 @@ export class AuctionsService {
     // Reschedule BullMQ endAuction job only AFTER DB commit succeeds
     if (extendedEndTimeMs !== null) {
       if (prevEndTimeMs !== null) {
-        await this.auctionsQueue
-          .remove(`auction-${auctionId}-${prevEndTimeMs}`)
-          .catch(() => null);
+        await this.auctionsQueue.remove(`auction-${auctionId}-${prevEndTimeMs}`).catch(() => null);
       }
       await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
       const delay = Math.max(0, extendedEndTimeMs - Date.now());
@@ -574,7 +568,7 @@ export class AuctionsService {
         .catch((e) => new Logger(AuctionsService.name).error('Failed to add extended job:', e));
     }
 
-    // Send notification outside of transaction
+    // Send notifications outside of transaction
     if (outbidUserId) {
       try {
         const notif = await this.notificationsService.create(
@@ -589,6 +583,20 @@ export class AuctionsService {
       }
     }
 
+    if (sellerId) {
+      try {
+        const notifSeller = await this.notificationsService.create(
+          sellerId,
+          NotificationType.NEW_BID,
+          `New bid of $${amount.toFixed(2)} placed on "${auctionTitle}".`,
+          auctionId,
+        );
+        this.notificationsGateway.sendNotificationToUser(sellerId, notifSeller);
+      } catch {
+        // Notification failure must never fail a committed bid
+      }
+    }
+
     // BUG-02: Use findOneInternal so returning after bid doesn't inflate viewCount
     const sanitized = this.sanitizeAuction(await this.findOneInternal(auctionId));
     return {
@@ -597,10 +605,7 @@ export class AuctionsService {
     };
   }
 
-  async endAuction(
-    auctionId: string,
-    options: { force?: boolean } = {},
-  ): Promise<Auction | null> {
+  async endAuction(auctionId: string, options: { force?: boolean } = {}): Promise<Auction | null> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -702,6 +707,8 @@ export class AuctionsService {
       } catch {
         // Notification failure must not crash auction resolution
       }
+
+      await this.notifyLosingBidders(savedAuction.id, savedAuction.title, winnerId);
     } else if (savedAuction.status === AuctionStatus.CANCELLED) {
       try {
         const notifSeller = await this.notificationsService.create(
@@ -714,9 +721,44 @@ export class AuctionsService {
       } catch {
         // Notification failure must not crash auction resolution
       }
+
+      await this.notifyLosingBidders(savedAuction.id, savedAuction.title, null);
     }
 
     return this.sanitizeAuction(savedAuction);
+  }
+
+  private async notifyLosingBidders(
+    auctionId: string,
+    auctionTitle: string,
+    winnerId: string | null,
+  ): Promise<void> {
+    if (typeof this.dataSource?.getRepository !== 'function') return;
+    try {
+      const qb = this.dataSource
+        .getRepository(Bid)
+        .createQueryBuilder('bid')
+        .select('DISTINCT bid.bidderId', 'bidderId')
+        .where('bid.auctionId = :auctionId', { auctionId });
+
+      if (winnerId) {
+        qb.andWhere('bid.bidderId != :winnerId', { winnerId });
+      }
+
+      const rows: Array<{ bidderId: string }> = await qb.getRawMany();
+      for (const row of rows) {
+        if (!row.bidderId) continue;
+        const notif = await this.notificationsService.create(
+          row.bidderId,
+          NotificationType.AUCTION_LOST,
+          `The auction "${auctionTitle}" has ended. You did not win this time.`,
+          auctionId,
+        );
+        this.notificationsGateway.sendNotificationToUser(row.bidderId, notif);
+      }
+    } catch {
+      // Non-critical notification failure
+    }
   }
 
   // FEAT-01: Activate a PENDING auction — called by BullMQ activateAuction job
@@ -746,13 +788,6 @@ export class AuctionsService {
       .catch(() => null);
     await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
     return this.endAuction(auctionId, { force: true });
-  }
-
-  // FEAT-03: Check if a specific auction is in the user's watchlist
-  async isInWatchlist(_userId: string, _auctionId: string): Promise<boolean> {
-    // Delegated to WatchlistService; this is a thin helper used by the controller
-    // The actual implementation lives in WatchlistService
-    return false; // Overridden by WatchlistService.isWatchlisted
   }
 
   async findMine(userId: string, limit: number = 4) {

@@ -4,6 +4,7 @@ import { ConflictException, UnauthorizedException, BadRequestException } from '@
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
+import * as crypto from 'crypto';
 import { AuthService } from './auth.service';
 import { User } from '../users/user.entity';
 import { MailService } from '../mail/mail.service';
@@ -48,6 +49,7 @@ const mockRepo = () => ({
   findOne: jest.fn(),
   create: jest.fn((x) => x),
   save: jest.fn((x) => Promise.resolve({ ...x, id: 'user-1' })),
+  update: jest.fn().mockResolvedValue(undefined),
 });
 
 const mockJwtService = () => ({
@@ -256,7 +258,10 @@ describe('AuthService', () => {
       await expect(service.verifyOtp('test@example.com', '123456')).rejects.toThrow(
         BadRequestException,
       );
-      expect(redisClient.del).toHaveBeenCalledWith('otp:test@example.com', 'otp_attempts:test@example.com');
+      expect(redisClient.del).toHaveBeenCalledWith(
+        'otp:test@example.com',
+        'otp_attempts:test@example.com',
+      );
     });
   });
 
@@ -286,7 +291,7 @@ describe('AuthService', () => {
       const prefix = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50);
       const tokenA = prefix + '.sigA';
       const tokenB = prefix + '.sigB';
-      const shaA = require('crypto').createHash('sha256').update(tokenA).digest('hex');
+      const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
       jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
       repo.findOneBy.mockResolvedValue(
@@ -298,7 +303,7 @@ describe('AuthService', () => {
 
     it('should reject suspended users on refreshTokens', async () => {
       const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
-      const shaA = require('crypto').createHash('sha256').update(tokenA).digest('hex');
+      const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
       jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
       repo.findOneBy.mockResolvedValue(
@@ -306,6 +311,29 @@ describe('AuthService', () => {
       );
 
       await expect(service.refreshTokens(tokenA)).rejects.toThrow(UnauthorizedException);
+    });
+  });
+
+  describe('logout() & resendVerificationEmail()', () => {
+    it('should clear refreshToken on logout()', async () => {
+      const res = await service.logout('user-1');
+      expect(repo.update).toHaveBeenCalledWith({ id: 'user-1' }, { refreshToken: null });
+      expect(res.message).toContain('Logged out');
+    });
+
+    it('should resend verification email for unverified user when not on cooldown', async () => {
+      redisClient.get.mockResolvedValueOnce(null);
+      repo.findOneBy.mockResolvedValueOnce(makeUser({ isEmailVerified: false }));
+
+      const res = await service.resendVerificationEmail('test@example.com');
+      expect(mailService.sendVerificationEmail).toHaveBeenCalled();
+      expect(redisClient.set).toHaveBeenCalledWith(
+        'verify_cooldown:test@example.com',
+        '1',
+        'EX',
+        60,
+      );
+      expect(res.message).toContain('verification link');
     });
   });
 });

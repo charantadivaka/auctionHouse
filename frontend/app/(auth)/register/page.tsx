@@ -1,10 +1,8 @@
 "use client";
 
 import { useState } from 'react';
-import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Mail, Lock, User, AlertCircle, Gavel, CheckCircle, Send } from 'lucide-react';
 
 const passwordStrength = (pw: string) => {
@@ -25,8 +23,6 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
-  const { login } = useAuth();
-  const router = useRouter();
 
   const strength = passwordStrength(password);
   const strengthColors = ['bg-red-400', 'bg-orange-400', 'bg-yellow-400', 'bg-green-400'];

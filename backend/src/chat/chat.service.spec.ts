@@ -16,10 +16,7 @@ describe('ChatService (P1 message ordering)', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        ChatService,
-        { provide: getRepositoryToken(ChatMessage), useValue: chatRepo },
-      ],
+      providers: [ChatService, { provide: getRepositoryToken(ChatMessage), useValue: chatRepo }],
     }).compile();
 
     service = module.get<ChatService>(ChatService);

@@ -17,7 +17,7 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   unreadCount: number;
-  login: (token: string, user: User, refreshToken?: string) => void;
+  login: (token: string, user: User, refreshToken?: string, rememberMe?: boolean) => void;
   logout: () => void;
   clearUnread: () => void;
   refreshUnread: () => Promise<void>;
@@ -83,11 +83,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user, fetchUnreadCount]);
 
-  const login = useCallback((token: string, userData: User, refreshToken?: string) => {
+  const login = useCallback((token: string, userData: User, refreshToken?: string, rememberMe: boolean = true) => {
     const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    Cookies.set('token', token, { expires: 7, sameSite: 'lax', secure });
+    const tokenExpiry = rememberMe ? 7 : 1;
+    const refreshExpiry = rememberMe ? 30 : 1;
+    Cookies.set('token', token, { expires: tokenExpiry, sameSite: 'lax', secure });
     if (refreshToken) {
-      Cookies.set('refreshToken', refreshToken, { expires: 30, sameSite: 'lax', secure });
+      Cookies.set('refreshToken', refreshToken, { expires: refreshExpiry, sameSite: 'lax', secure });
     }
     setUser(userData);
     socketManager.reconnectAll();
@@ -95,6 +97,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   // BUG-11: Use window.location.replace instead of window.location.href for proper redirect
   const logout = useCallback(() => {
+    api.post('/auth/logout').catch(() => null);
     Cookies.remove('token');
     Cookies.remove('refreshToken');
     setUser(null);

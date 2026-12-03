@@ -46,7 +46,10 @@ describe('AdminService (P1 guards)', () => {
         { provide: getQueueToken('auctions'), useValue: queue },
         { provide: NotificationsService, useValue: { create: jest.fn() } },
         { provide: NotificationsGateway, useValue: { sendNotificationToUser: jest.fn() } },
-        { provide: AuctionsGateway, useValue: { server: { to: jest.fn().mockReturnThis(), emit: jest.fn() } } },
+        {
+          provide: AuctionsGateway,
+          useValue: { server: { to: jest.fn().mockReturnThis(), emit: jest.fn() } },
+        },
       ],
     }).compile();
 

@@ -11,7 +11,7 @@ import { Eye, EyeOff, Mail, Lock, AlertCircle, Gavel, ShieldCheck, ArrowLeft, Re
 function CredentialsStep({
   onSuccess,
 }: {
-  onSuccess: (email: string, challengeToken: string) => void;
+  onSuccess: (email: string, challengeToken: string, rememberMe: boolean) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,7 +26,7 @@ function CredentialsStep({
     setLoading(true);
     try {
       const res = await api.post('/auth/login', { email, password });
-      onSuccess(email, res.data?.challengeToken || '');
+      onSuccess(email, res.data?.challengeToken || '', rememberMe);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to login. Please check your credentials.');
     } finally {
@@ -167,10 +167,12 @@ const RESEND_SECONDS = 60;
 function OtpStep({
   email,
   challengeToken,
+  rememberMe,
   onBack,
 }: {
   email: string;
   challengeToken: string;
+  rememberMe: boolean;
   onBack: () => void;
 }) {
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
@@ -231,7 +233,7 @@ function OtpStep({
     setLoading(true);
     try {
       const res = await api.post('/auth/verify-otp', { email, otp, challengeToken });
-      login(res.data.token, res.data.user, res.data.refreshToken);
+      login(res.data.token, res.data.user, res.data.refreshToken, rememberMe);
       router.push('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Invalid code. Please try again.');
@@ -356,10 +358,12 @@ export default function Login() {
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [otpEmail, setOtpEmail] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
 
-  const handleCredentialsSuccess = (email: string, token: string) => {
+  const handleCredentialsSuccess = (email: string, token: string, remember: boolean) => {
     setOtpEmail(email);
     setChallengeToken(token);
+    setRememberMe(remember);
     setStep('otp');
   };
 
@@ -426,7 +430,12 @@ export default function Login() {
           {step === 'credentials' ? (
             <CredentialsStep onSuccess={handleCredentialsSuccess} />
           ) : (
-            <OtpStep email={otpEmail} challengeToken={challengeToken} onBack={() => setStep('credentials')} />
+            <OtpStep
+              email={otpEmail}
+              challengeToken={challengeToken}
+              rememberMe={rememberMe}
+              onBack={() => setStep('credentials')}
+            />
           )}
 
           <p className="mt-6 text-center text-xs text-gray-400">

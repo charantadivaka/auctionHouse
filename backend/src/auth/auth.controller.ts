@@ -1,12 +1,16 @@
-import { Controller, Post, Body, Get, UseGuards, Req, Res } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
 import {
-  ApiTags,
-  ApiOperation,
-  ApiResponse,
-  ApiBearerAuth,
-  ApiBody,
-} from '@nestjs/swagger';
+  Controller,
+  Post,
+  Body,
+  Get,
+  UseGuards,
+  Req,
+  Res,
+  HttpCode,
+  HttpStatus,
+} from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { IsEmail, IsString, MinLength, IsNotEmpty, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
@@ -86,41 +90,71 @@ export class AuthController {
   }
 
   /** POST /auth/login — step 1: validate credentials, send OTP email */
-  @ApiOperation({ summary: 'Login (step 1 of 2)', description: 'Validates credentials and sends a one-time OTP to the email. Use /auth/verify-otp to complete login.' })
+  @ApiOperation({
+    summary: 'Login (step 1 of 2)',
+    description:
+      'Validates credentials and sends a one-time OTP to the email. Use /auth/verify-otp to complete login.',
+  })
   @ApiResponse({ status: 200, description: 'OTP sent to email.' })
   @ApiResponse({ status: 401, description: 'Invalid credentials.' })
+  @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }
 
   /** POST /auth/verify-otp — step 2: check OTP, receive JWT tokens */
-  @ApiOperation({ summary: 'Verify OTP (step 2 of 2)', description: 'Submit the OTP from your email. Returns access + refresh JWT tokens on success.' })
+  @ApiOperation({
+    summary: 'Verify OTP (step 2 of 2)',
+    description: 'Submit the OTP from your email. Returns access + refresh JWT tokens on success.',
+  })
   @ApiResponse({ status: 200, description: 'Returns { accessToken, refreshToken }.' })
   @ApiResponse({ status: 401, description: 'Invalid or expired OTP.' })
+  @HttpCode(HttpStatus.OK)
   @Post('verify-otp')
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto.email, dto.otp, dto.challengeToken);
   }
 
   /** POST /auth/resend-otp — request a new OTP */
-  @ApiOperation({ summary: 'Resend OTP email', description: 'Regenerates and resends the login OTP.' })
+  @ApiOperation({
+    summary: 'Resend OTP email',
+    description: 'Regenerates and resends the login OTP.',
+  })
+  @HttpCode(HttpStatus.OK)
   @Post('resend-otp')
   resendOtp(@Body() dto: ResendOtpDto) {
     return this.authService.resendOtp(dto.email, dto.challengeToken);
   }
 
   /** POST /auth/refresh */
-  @ApiOperation({ summary: 'Refresh access token', description: 'Exchange a valid refresh token for a new access token.' })
+  @ApiOperation({
+    summary: 'Refresh access token',
+    description: 'Exchange a valid refresh token for a new access token.',
+  })
   @ApiResponse({ status: 200, description: 'Returns new { accessToken }.' })
+  @HttpCode(HttpStatus.OK)
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
     return this.authService.refreshTokens(dto.refreshToken);
   }
 
+  /** POST /auth/logout — revoke refresh token */
+  @ApiBearerAuth('JWT')
+  @ApiOperation({ summary: 'Logout and revoke refresh token' })
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('logout')
+  logout(@CurrentUser() user: User) {
+    return this.authService.logout(user.id);
+  }
+
   /** GET /auth/me — returns current authenticated user */
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Get current user profile', description: 'Returns the full profile of the authenticated user.' })
+  @ApiOperation({
+    summary: 'Get current user profile',
+    description: 'Returns the full profile of the authenticated user.',
+  })
   @ApiResponse({ status: 200, description: 'User profile.' })
   @ApiResponse({ status: 401, description: 'Not authenticated.' })
   @UseGuards(JwtAuthGuard)
@@ -132,6 +166,7 @@ export class AuthController {
   /** POST /auth/forgot-password */
   @ApiOperation({ summary: 'Request a password reset email' })
   @ApiResponse({ status: 200, description: 'Reset email sent if account exists.' })
+  @HttpCode(HttpStatus.OK)
   @Post('forgot-password')
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto.email);
@@ -140,6 +175,7 @@ export class AuthController {
   /** POST /auth/reset-password */
   @ApiOperation({ summary: 'Reset password using token from email' })
   @ApiResponse({ status: 200, description: 'Password updated successfully.' })
+  @HttpCode(HttpStatus.OK)
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto.email, dto.token, dto.newPassword);
@@ -147,17 +183,32 @@ export class AuthController {
 
   /** POST /auth/verify-email */
   @ApiOperation({ summary: 'Verify email address using token from email' })
+  @HttpCode(HttpStatus.OK)
   @Post('verify-email')
   verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.authService.verifyEmail(dto.email, dto.token);
   }
 
-  @ApiOperation({ summary: 'Initiate Google OAuth login', description: 'Redirects to Google OAuth consent screen.' })
+  /** POST /auth/resend-verification */
+  @ApiOperation({ summary: 'Resend email verification link' })
+  @HttpCode(HttpStatus.OK)
+  @Post('resend-verification')
+  resendVerification(@Body() dto: ForgotPasswordDto) {
+    return this.authService.resendVerificationEmail(dto.email);
+  }
+
+  @ApiOperation({
+    summary: 'Initiate Google OAuth login',
+    description: 'Redirects to Google OAuth consent screen.',
+  })
   @Get('google')
   @UseGuards(AuthGuard('google'))
   async googleAuth(@Req() _req) {}
 
-  @ApiOperation({ summary: 'Google OAuth callback', description: 'Handled by Google. Sets cookies and redirects to frontend.' })
+  @ApiOperation({
+    summary: 'Google OAuth callback',
+    description: 'Handled by Google. Sets cookies and redirects to frontend.',
+  })
   @Get('google/callback')
   @UseGuards(AuthGuard('google'))
   async googleAuthRedirect(@Req() req, @Res() res) {

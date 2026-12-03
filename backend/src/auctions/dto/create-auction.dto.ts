@@ -55,26 +55,40 @@ export class CreateAuctionDto {
   @Max(99999999.99)
   startingPrice: number;
 
-  @ApiPropertyOptional({ example: 10.0, minimum: 0.01, description: 'Minimum increment between bids' })
+  @ApiPropertyOptional({
+    example: 10.0,
+    minimum: 0.01,
+    description: 'Minimum increment between bids',
+  })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   @Max(99999999.99)
   @IsOptional()
   minBidIncrement?: number;
 
-  @ApiPropertyOptional({ example: 1000.0, minimum: 0.01, description: 'Hidden reserve price; auction only sells if this is met' })
+  @ApiPropertyOptional({
+    example: 1000.0,
+    minimum: 0.01,
+    description: 'Hidden reserve price; auction only sells if this is met',
+  })
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   @Max(99999999.99)
   @IsOptional()
   reservePrice?: number;
 
-  @ApiPropertyOptional({ example: '2026-12-01T10:00:00Z', description: 'ISO 8601 — defaults to now if omitted' })
+  @ApiPropertyOptional({
+    example: '2026-12-01T10:00:00Z',
+    description: 'ISO 8601 — defaults to now if omitted',
+  })
   @IsDateString()
   @IsOptional()
   startTime?: string;
 
-  @ApiPropertyOptional({ example: '2026-12-08T10:00:00Z', description: 'ISO 8601 auction end time (required for timed auctions)' })
+  @ApiPropertyOptional({
+    example: '2026-12-08T10:00:00Z',
+    description: 'ISO 8601 auction end time (required for timed auctions)',
+  })
   @IsDateString()
   @IsOptional()
   endTime?: string;

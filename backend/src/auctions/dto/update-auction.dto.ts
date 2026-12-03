@@ -46,12 +46,6 @@ export class UpdateAuctionDto {
   @Min(0.01)
   @Max(99999999.99)
   @IsOptional()
-  startingPrice?: number;
-
-  @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0.01)
-  @Max(99999999.99)
-  @IsOptional()
   minBidIncrement?: number;
 
   @ValidateIf((_, value) => value !== null)
@@ -60,10 +54,6 @@ export class UpdateAuctionDto {
   @Max(99999999.99)
   @IsOptional()
   reservePrice?: number | null;
-
-  @IsDateString()
-  @IsOptional()
-  startTime?: string;
 
   @IsDateString()
   @IsOptional()

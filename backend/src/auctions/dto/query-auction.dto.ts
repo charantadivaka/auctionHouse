@@ -3,7 +3,10 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AuctionStatus, AuctionCondition, AuctionType } from '../auction.entity';
 
 export class QueryAuctionDto {
-  @ApiPropertyOptional({ example: 'rolex', description: 'Full-text search on title and description' })
+  @ApiPropertyOptional({
+    example: 'rolex',
+    description: 'Full-text search on title and description',
+  })
   @IsOptional()
   @IsString()
   search?: string;

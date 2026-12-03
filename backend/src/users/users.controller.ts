@@ -10,7 +10,14 @@ import {
   Delete,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+} from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User } from './user.entity';
@@ -26,7 +33,10 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: '[Admin] List all users', description: 'Paginated list of all registered users. Admin role required.' })
+  @ApiOperation({
+    summary: '[Admin] List all users',
+    description: 'Paginated list of all registered users. Admin role required.',
+  })
   @ApiQuery({ name: 'page', required: false, example: '1' })
   @ApiQuery({ name: 'limit', required: false, example: '20' })
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -37,7 +47,10 @@ export class UsersController {
   }
 
   @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Get dashboard stats for the current user', description: 'Returns summary stats: active auctions, won auctions, total bids, etc.' })
+  @ApiOperation({
+    summary: 'Get dashboard stats for the current user',
+    description: 'Returns summary stats: active auctions, won auctions, total bids, etc.',
+  })
   @UseGuards(JwtAuthGuard)
   @Get('me/dashboard')
   async getMyDashboard(@CurrentUser() user: User) {

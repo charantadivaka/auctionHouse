@@ -134,10 +134,10 @@ export class AuthService {
   }
 
   async verifyEmail(email: string, token: string) {
-    const user = await this.findUserWithSelect(
-      { email },
-      ['emailVerificationToken', 'emailVerificationExpires'],
-    );
+    const user = await this.findUserWithSelect({ email }, [
+      'emailVerificationToken',
+      'emailVerificationExpires',
+    ]);
     if (!user || !user.emailVerificationToken || !user.emailVerificationExpires) {
       throw new BadRequestException('Invalid or expired verification link');
     }
@@ -159,6 +159,40 @@ export class AuthService {
     await this.usersRepository.save(user);
 
     return { message: 'Email verified successfully. You can now log in.' };
+  }
+
+  async resendVerificationEmail(email: string) {
+    const cooldownKey = `verify_cooldown:${email}`;
+    const onCooldown = await this.redis.get(cooldownKey);
+    if (onCooldown) {
+      throw new BadRequestException('Please wait before requesting another verification email.');
+    }
+
+    const user = await this.usersRepository.findOneBy({ email });
+    if (!user || user.isEmailVerified) {
+      return {
+        message: 'If your account exists and is unverified, a verification link has been sent.',
+      };
+    }
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    user.emailVerificationToken = await bcrypt.hash(rawToken, 10);
+    user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await this.usersRepository.save(user);
+    await this.redis.set(cooldownKey, '1', 'EX', 60);
+
+    const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(email)}`;
+    await this.mailService.sendVerificationEmail(email, verifyLink);
+
+    return {
+      message: 'If your account exists and is unverified, a verification link has been sent.',
+    };
+  }
+
+  async logout(userId: string) {
+    await this.usersRepository.update({ id: userId }, { refreshToken: null });
+    return { message: 'Logged out successfully' };
   }
 
   async login(dto: LoginDto) {
@@ -398,10 +432,10 @@ export class AuthService {
   }
 
   async resetPassword(email: string, token: string, newPassword: string) {
-    const user = await this.findUserWithSelect(
-      { email },
-      ['resetPasswordToken', 'resetPasswordExpires'],
-    );
+    const user = await this.findUserWithSelect({ email }, [
+      'resetPasswordToken',
+      'resetPasswordExpires',
+    ]);
     if (!user || !user.resetPasswordToken || !user.resetPasswordExpires) {
       throw new BadRequestException('Invalid or expired reset token');
     }

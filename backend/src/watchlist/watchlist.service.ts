@@ -83,8 +83,7 @@ export class WatchlistService {
         const { reservePrice: _rp, ...safeAuction } = i.auction as any;
         return {
           ...safeAuction,
-          hasReservePrice:
-            i.auction.reservePrice !== null && i.auction.reservePrice !== undefined,
+          hasReservePrice: i.auction.reservePrice !== null && i.auction.reservePrice !== undefined,
           creator: i.auction.creator
             ? {
                 id: i.auction.creator.id,

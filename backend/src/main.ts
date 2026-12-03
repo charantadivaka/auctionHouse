@@ -58,10 +58,7 @@ async function bootstrap() {
         'Real-time bidding marketplace API. Use the Authorize button to set your JWT token.',
       )
       .setVersion('1.0')
-      .addBearerAuth(
-        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', in: 'header' },
-        'JWT',
-      )
+      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT', in: 'header' }, 'JWT')
       .addTag('auth', 'Authentication & authorization')
       .addTag('auctions', 'Auction management & bidding')
       .addTag('bids', 'Bid history')

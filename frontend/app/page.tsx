@@ -22,20 +22,37 @@ const getImageUrl = (path: string) => {
   return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
 };
 
+const isNextImageSafe = (url: string) => {
+  if (!url) return false;
+  if (url.startsWith('https://')) return true;
+  if (url.startsWith('http://localhost:3001/uploads/')) return true;
+  return false;
+};
+
 function AuctionCard({ auction }: { auction: any }) {
   const isEndingSoon = auction.endTime && (new Date(auction.endTime).getTime() - Date.now()) < 3600000;
+  const imageSrc = auction.images?.length > 0 ? getImageUrl(auction.images[0]) : '';
 
   return (
     <div className="card group hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 overflow-hidden flex flex-col">
       <div className="relative aspect-[4/3] bg-gray-100 overflow-hidden">
-        {auction.images?.length > 0 ? (
-          <Image
-            src={getImageUrl(auction.images[0])}
-            alt={auction.title}
-            fill
-            className="object-cover group-hover:scale-105 transition-transform duration-500"
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-          />
+        {imageSrc ? (
+          isNextImageSafe(imageSrc) ? (
+            <Image
+              src={imageSrc}
+              alt={auction.title}
+              fill
+              className="object-cover group-hover:scale-105 transition-transform duration-500"
+              sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={imageSrc}
+              alt={auction.title}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+            />
+          )
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <Tag className="w-10 h-10 text-gray-300" />

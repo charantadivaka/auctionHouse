@@ -18,7 +18,10 @@ describe('WatchlistService (P1/P2 transactional safety)', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         WatchlistService,
-        { provide: getRepositoryToken(WatchlistItem), useValue: { findOne: jest.fn(), findAndCount: jest.fn() } },
+        {
+          provide: getRepositoryToken(WatchlistItem),
+          useValue: { findOne: jest.fn(), findAndCount: jest.fn() },
+        },
         { provide: getRepositoryToken(Auction), useValue: {} },
         { provide: DataSource, useValue: dataSource },
       ],

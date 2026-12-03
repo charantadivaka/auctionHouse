@@ -158,11 +158,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      const msg = await this.chatService.saveMessage(
-        data.auctionId,
-        client.data.user.sub,
-        trimmed,
-      );
+      const msg = await this.chatService.saveMessage(data.auctionId, client.data.user.sub, trimmed);
       this.server.to(`chat-${data.auctionId}`).emit('newMessage', msg);
     } catch (error) {
       client.emit('chatError', { message: 'Failed to send message. Auction might not exist.' });
