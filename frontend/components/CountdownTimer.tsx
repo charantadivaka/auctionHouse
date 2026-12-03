@@ -30,6 +30,7 @@ export default function CountdownTimer({
         return;
       }
 
+      setIsEnded(false);
       setTimeLeft({
         days: Math.floor(distance / (1000 * 60 * 60 * 24)),
         hours: Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),

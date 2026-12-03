@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle, Search, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
 
 type Tab = 'stats' | 'users' | 'auctions';
 
@@ -28,7 +29,11 @@ export default function AdminDashboard() {
   const [tab, setTab] = useState<Tab>('users');
   const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersTotalPages, setUsersTotalPages] = useState(1);
   const [auctions, setAuctions] = useState<any[]>([]);
+  const [auctionsPage, setAuctionsPage] = useState(1);
+  const [auctionsTotalPages, setAuctionsTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [userSearch, setUserSearch] = useState('');
 
@@ -44,12 +49,14 @@ export default function AdminDashboard() {
       try {
         const [statsRes, usersRes, auctionsRes] = await Promise.all([
           api.get('/admin/stats'),
-          api.get('/admin/users?limit=20'),
-          api.get('/auctions?status=active&limit=10'),
+          api.get(`/admin/users?page=${usersPage}&limit=20`),
+          api.get(`/auctions?status=active&page=${auctionsPage}&limit=10`),
         ]);
         setStats(statsRes.data);
-        setUsers(usersRes.data.data);
+        setUsers(usersRes.data.data || []);
+        setUsersTotalPages(usersRes.data.totalPages || 1);
         setAuctions(auctionsRes.data.data || []);
+        setAuctionsTotalPages(auctionsRes.data.totalPages || 1);
       } catch (err) {
         console.error('Failed to load admin data', err);
       } finally {
@@ -57,14 +64,15 @@ export default function AdminDashboard() {
       }
     };
     fetchData();
-  }, [user]);
+  }, [user, usersPage, auctionsPage]);
 
   const toggleUserStatus = async (userId: string) => {
     try {
       const res = await api.patch(`/admin/users/${userId}/toggle-status`);
       setUsers(prev => prev.map(u => u.id === userId ? { ...u, isActive: res.data.isActive } : u));
-    } catch (e) {
-      alert('Failed to toggle user status');
+      toast.success(res.data.isActive ? 'User unbanned' : 'User banned');
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Failed to toggle user status');
     }
   };
 
@@ -73,8 +81,9 @@ export default function AdminDashboard() {
     try {
       await api.patch(`/admin/auctions/${auctionId}/cancel`);
       setAuctions(prev => prev.filter(a => a.id !== auctionId));
+      toast.success('Auction cancelled');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to cancel auction');
+      toast.error(err.response?.data?.message || 'Failed to cancel auction');
     }
   };
 
@@ -198,6 +207,25 @@ export default function AdminDashboard() {
                 <div className="py-12 text-center text-sm text-gray-400">No users found.</div>
               )}
             </div>
+            {usersTotalPages > 1 && (
+              <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-between">
+                <button
+                  onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
+                  disabled={usersPage === 1}
+                  className="btn-secondary text-xs px-3 py-1.5 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="text-xs text-gray-500">Page {usersPage} of {usersTotalPages}</span>
+                <button
+                  onClick={() => setUsersPage((p) => Math.min(usersTotalPages, p + 1))}
+                  disabled={usersPage === usersTotalPages}
+                  className="btn-secondary text-xs px-3 py-1.5 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -245,6 +273,25 @@ export default function AdminDashboard() {
                 <div className="py-12 text-center text-sm text-gray-400">No active auctions.</div>
               )}
             </div>
+            {auctionsTotalPages > 1 && (
+              <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-between">
+                <button
+                  onClick={() => setAuctionsPage((p) => Math.max(1, p - 1))}
+                  disabled={auctionsPage === 1}
+                  className="btn-secondary text-xs px-3 py-1.5 disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="text-xs text-gray-500">Page {auctionsPage} of {auctionsTotalPages}</span>
+                <button
+                  onClick={() => setAuctionsPage((p) => Math.min(auctionsTotalPages, p + 1))}
+                  disabled={auctionsPage === auctionsTotalPages}
+                  className="btn-secondary text-xs px-3 py-1.5 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>

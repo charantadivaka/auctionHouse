@@ -32,7 +32,14 @@ export class AuctionsService {
   ) {}
 
   async create(createAuctionDto: CreateAuctionDto, creatorId: string): Promise<Auction> {
-    const endTimeDate = new Date(createAuctionDto.endTime);
+    const auctionType = createAuctionDto.auctionType ?? AuctionType.TIMED;
+    if (auctionType === AuctionType.TIMED && !createAuctionDto.endTime) {
+      throw new BadRequestException('End time is required for timed auctions');
+    }
+
+    const endTimeDate = createAuctionDto.endTime
+      ? new Date(createAuctionDto.endTime)
+      : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
     if (endTimeDate <= new Date()) {
       throw new BadRequestException('End time must be in the future');
     }
@@ -354,6 +361,9 @@ export class AuctionsService {
         (auction as any)[field] = updateDto[field];
       }
     }
+    if (updateDto.reservePrice === null && bidsCount === 0) {
+      auction.reservePrice = null;
+    }
     if (validatedEndTime) {
       auction.endTime = validatedEndTime;
     }
@@ -455,10 +465,11 @@ export class AuctionsService {
     let prevEndTimeMs: number | null = null;
     let extendedEndTimeMs: number | null = null;
 
+    let savedBidSummary: any = null;
     try {
       const bidder = await queryRunner.manager.findOne(User, {
         where: { id: bidderId },
-        select: ['id', 'isActive'],
+        select: ['id', 'name', 'avatarUrl', 'isActive'],
       });
       if (!bidder || !bidder.isActive) {
         throw new ForbiddenException('Your account is inactive or suspended');
@@ -510,7 +521,18 @@ export class AuctionsService {
         bidder: { id: bidderId },
         auction: { id: auctionId },
       });
-      await queryRunner.manager.save(Bid, bid);
+      const savedBid = await queryRunner.manager.save(Bid, bid);
+      savedBidSummary = {
+        id: savedBid?.id,
+        amount: savedBid?.amount ?? amount,
+        createdAt: savedBid?.createdAt ?? new Date(),
+        isWinningBid: false,
+        bidder: {
+          id: bidder.id,
+          name: bidder.name,
+          avatarUrl: bidder.avatarUrl ?? null,
+        },
+      };
 
       auction.currentPrice = amount;
 
@@ -568,7 +590,11 @@ export class AuctionsService {
     }
 
     // BUG-02: Use findOneInternal so returning after bid doesn't inflate viewCount
-    return this.sanitizeAuction(await this.findOneInternal(auctionId));
+    const sanitized = this.sanitizeAuction(await this.findOneInternal(auctionId));
+    return {
+      ...sanitized,
+      latestBid: savedBidSummary,
+    };
   }
 
   async endAuction(

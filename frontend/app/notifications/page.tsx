@@ -19,7 +19,7 @@ const TYPE_CONFIG: Record<string, { icon: any; color: string; bg: string }> = {
 };
 
 export default function NotificationsPage() {
-  const { user, loading: authLoading, clearUnread } = useAuth();
+  const { user, loading: authLoading, clearUnread, refreshUnread } = useAuth();
   const router = useRouter();
   const [notifications, setNotifications] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,7 +35,7 @@ export default function NotificationsPage() {
       try {
         const res = await api.get('/notifications');
         setNotifications(Array.isArray(res.data) ? res.data : []);
-        clearUnread();
+        await refreshUnread();
       } catch (e) {
         console.error(e);
       } finally {
@@ -43,7 +43,7 @@ export default function NotificationsPage() {
       }
     };
     fetch();
-  }, [user, clearUnread]);
+  }, [user, refreshUnread]);
 
   const markAllRead = async () => {
     try {
@@ -57,6 +57,7 @@ export default function NotificationsPage() {
     try {
       await api.patch(`/notifications/${id}/read`);
       setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+      await refreshUnread();
     } catch (e) {}
   };
 

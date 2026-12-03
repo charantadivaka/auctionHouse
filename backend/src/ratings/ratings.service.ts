@@ -77,6 +77,12 @@ export class RatingsService {
     });
   }
 
+  async getMyRatingForAuction(reviewerId: string, auctionId: string) {
+    return this.ratingsRepository.findOne({
+      where: { reviewer: { id: reviewerId }, auction: { id: auctionId } },
+    });
+  }
+
   async getBySeller(sellerId: string, page: number = 1, limit: number = 10) {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 10));

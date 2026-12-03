@@ -1,12 +1,12 @@
 "use client";
 
-import { Suspense, useState, useEffect } from 'react';
+import { Suspense, useState, useEffect, useCallback } from 'react';
 import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Clock, Tag, ArrowRight, Search, SlidersHorizontal, TrendingUp, Zap, Eye } from 'lucide-react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { Tag, ArrowRight, Search, TrendingUp, Zap, Eye } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
 import CountdownTimer from '@/components/CountdownTimer';
 import { socketManager } from '@/lib/socket';
 import toast from 'react-hot-toast';
@@ -44,12 +44,12 @@ function AuctionCard({ auction }: { auction: any }) {
 
         {/* Status badges */}
         <div className="absolute top-3 left-3 flex gap-1.5">
-          {auction.status === 'active' && (
+          {auction.status === 'active' && auction.auctionType !== 'manual' && (
             <div className="flex items-center bg-white/95 backdrop-blur-sm px-2.5 py-1 rounded-full text-xs shadow-sm border border-white/40">
               <CountdownTimer endTime={auction.endTime} />
             </div>
           )}
-          {isEndingSoon && auction.status === 'active' && (
+          {isEndingSoon && auction.status === 'active' && auction.auctionType !== 'manual' && (
             <span className="flex items-center gap-1 bg-red-500 px-2 py-1 rounded-full text-xs font-bold text-white shadow-sm animate-pulse">
               <Zap className="w-3 h-3" /> Hot
             </span>
@@ -124,7 +124,6 @@ const SORT_OPTIONS = [
 
 function HomeContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const search = searchParams.get('search') || '';
 
   const [auctions, setAuctions] = useState<any[]>([]);
@@ -134,7 +133,6 @@ function HomeContent() {
   const [total, setTotal] = useState(0);
   const [sort, setSort] = useState('newest');
   const [auctionType, setAuctionType] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('');
 
@@ -147,7 +145,7 @@ function HomeContent() {
     }
   };
 
-  const fetchAuctions = async () => {
+  const fetchAuctions = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     try {
       const queryParams = new URLSearchParams({
@@ -160,51 +158,56 @@ function HomeContent() {
       if (auctionType) queryParams.append('auctionType', auctionType);
       if (selectedCategory) queryParams.append('category', selectedCategory);
 
-      const res = await api.get(`/auctions?${queryParams.toString()}`);
+      const res = await api.get(`/auctions?${queryParams.toString()}`, { signal });
       setAuctions(Array.isArray(res.data?.data) ? res.data.data : []);
       setTotalPages(res.data?.totalPages || 1);
       setTotal(res.data?.total || 0);
-    } catch (error) {
-      console.error('Error fetching auctions', error);
-      setAuctions([]);
+    } catch (error: any) {
+      if (error?.name !== 'CanceledError' && error?.code !== 'ERR_CANCELED') {
+        console.error('Error fetching auctions', error);
+        setAuctions([]);
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
-  };
+  }, [page, search, sort, auctionType, selectedCategory]);
 
   useEffect(() => { fetchCategories(); }, []);
   useEffect(() => { setPage(1); }, [search, sort, auctionType, selectedCategory]);
-  useEffect(() => { fetchAuctions(); }, [page, search, sort, auctionType, selectedCategory]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAuctions(controller.signal);
+    return () => controller.abort();
+  }, [fetchAuctions]);
 
   // Real-time WebSockets updates
   const visibleAuctionIds = auctions.map(a => a.id).join(',');
 
   useEffect(() => {
-    if (typeof window === 'undefined' || auctions.length === 0) return;
+    if (typeof window === 'undefined' || !visibleAuctionIds) return;
 
     const socket = socketManager.getAuctionsSocket();
-
-    // Join rooms for all currently visible auctions
-    const auctionIds = auctions.map(a => a.id);
+    const auctionIds = visibleAuctionIds.split(',').filter(Boolean);
     auctionIds.forEach(id => socket.emit('joinAuction', id));
 
     const handleBidPlaced = (updatedAuction: any) => {
       setAuctions((prev) => {
         const index = prev.findIndex(a => a.id === updatedAuction.id);
-        if (index === -1) return prev; // Not on this page
-        
-        // Show a quick toast notification
+        if (index === -1) return prev;
+
         toast.success(`New bid on ${updatedAuction.title}!`, {
           icon: '🔥',
           id: `bid-${updatedAuction.id}-${updatedAuction.currentPrice}`,
           duration: 3000,
         });
-        
+
         const newAuctions = [...prev];
-        newAuctions[index] = { 
-          ...newAuctions[index], 
-          currentPrice: updatedAuction.currentPrice, 
-          endTime: updatedAuction.endTime 
+        newAuctions[index] = {
+          ...newAuctions[index],
+          currentPrice: updatedAuction.currentPrice,
+          endTime: updatedAuction.endTime,
         };
         return newAuctions;
       });
@@ -214,15 +217,23 @@ function HomeContent() {
       setAuctions((prev) => prev.filter(a => a.id !== endedAuction.id));
     };
 
+    const handleAuctionActivated = (activatedAuction: any) => {
+      setAuctions((prev) =>
+        prev.map((a) => (a.id === activatedAuction.id ? { ...a, status: 'active' } : a)),
+      );
+    };
+
     socket.on('bidPlaced', handleBidPlaced);
     socket.on('auctionEnded', handleAuctionEnded);
+    socket.on('auctionActivated', handleAuctionActivated);
 
     return () => {
       auctionIds.forEach(id => socket.emit('leaveAuction', id));
       socket.off('bidPlaced', handleBidPlaced);
       socket.off('auctionEnded', handleAuctionEnded);
+      socket.off('auctionActivated', handleAuctionActivated);
     };
-  }, [visibleAuctionIds]); // Re-bind only if the visible set of auctions changes
+  }, [visibleAuctionIds]);
 
   return (
     <div className="min-h-screen bg-gray-50">

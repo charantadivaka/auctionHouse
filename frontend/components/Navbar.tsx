@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { Search, Bell, Menu, X, PlusCircle, LogOut, LayoutDashboard, User, Settings, Shield } from 'lucide-react';
+import { Search, Bell, Menu, X, PlusCircle, LogOut, LayoutDashboard, User, Shield, Heart } from 'lucide-react';
 import { useState, useRef, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 
@@ -128,6 +128,9 @@ export default function Navbar() {
                         <Link href="/dashboard" onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors">
                           <LayoutDashboard className="h-4 w-4" /> Dashboard
                         </Link>
+                        <Link href="/watchlist" onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors">
+                          <Heart className="h-4 w-4" /> Watchlist
+                        </Link>
                         <Link href="/notifications" onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-2.5 px-4 py-2 text-sm text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 transition-colors">
                           <Bell className="h-4 w-4" /> Notifications
                           {unreadCount > 0 && <span className="ml-auto badge badge-danger text-[10px]">{unreadCount}</span>}
@@ -194,6 +197,7 @@ export default function Navbar() {
               <>
                 <Link href="/auctions/create" onClick={() => setIsMenuOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-indigo-600">+ Sell Item</Link>
                 <Link href="/dashboard" onClick={() => setIsMenuOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50">Dashboard</Link>
+                <Link href="/watchlist" onClick={() => setIsMenuOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50">Watchlist</Link>
                 <Link href={`/profile/${user.id}`} onClick={() => setIsMenuOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50">Profile</Link>
                 <Link href="/notifications" onClick={() => setIsMenuOpen(false)} className="block px-3 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50">Notifications {unreadCount > 0 && `(${unreadCount})`}</Link>
                 {user.role === 'admin' && (

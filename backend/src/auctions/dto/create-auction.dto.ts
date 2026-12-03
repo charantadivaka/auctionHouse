@@ -74,9 +74,10 @@ export class CreateAuctionDto {
   @IsOptional()
   startTime?: string;
 
-  @ApiProperty({ example: '2026-12-08T10:00:00Z', description: 'ISO 8601 auction end time (must be in the future)' })
+  @ApiPropertyOptional({ example: '2026-12-08T10:00:00Z', description: 'ISO 8601 auction end time (required for timed auctions)' })
   @IsDateString()
-  endTime: string;
+  @IsOptional()
+  endTime?: string;
 
   @ApiPropertyOptional({ example: 'New York, NY' })
   @IsString()

@@ -20,6 +20,7 @@ interface AuthContextType {
   login: (token: string, user: User, refreshToken?: string) => void;
   logout: () => void;
   clearUnread: () => void;
+  refreshUnread: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -29,6 +30,7 @@ const AuthContext = createContext<AuthContextType>({
   login: () => {},
   logout: () => {},
   clearUnread: () => {},
+  refreshUnread: async () => {},
 });
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
@@ -104,7 +106,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const clearUnread = useCallback(() => setUnreadCount(0), []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, unreadCount, login, logout, clearUnread }}>
+    <AuthContext.Provider value={{ user, loading, unreadCount, login, logout, clearUnread, refreshUnread: fetchUnreadCount }}>
       {children}
     </AuthContext.Provider>
   );

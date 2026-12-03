@@ -9,12 +9,19 @@ import { Image as ImageIcon, DollarSign, Clock, Timer, AlertCircle, Plus, X, Vid
 
 type AuctionType = 'timed' | 'manual';
 
+const formatLocalDateTimeMin = () => {
+  const now = new Date();
+  const offsetMs = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offsetMs).toISOString().slice(0, 16);
+};
+
 export default function CreateAuction() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const [categories, setCategories] = useState<any[]>([]);
   const [auctionType, setAuctionType] = useState<AuctionType>('timed');
   const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [imageUrlInput, setImageUrlInput] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -95,8 +102,8 @@ export default function CreateAuction() {
       };
       if (auctionType === 'manual') {
         delete payload.endTime;
-        // Set a far-future end time for manual auctions
-        payload.endTime = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+      } else {
+        payload.endTime = new Date(form.endTime).toISOString();
       }
       const res = await api.post('/auctions', payload);
       router.push(`/auctions/${res.data.id}`);
@@ -228,7 +235,7 @@ export default function CreateAuction() {
             {auctionType === 'timed' && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time <span className="text-red-500">*</span></label>
-                <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={new Date().toISOString().slice(0, 16)} className="input-field" />
+                <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={formatLocalDateTimeMin()} className="input-field" />
                 <p className="text-xs text-gray-400 mt-1.5">The auction will automatically end at this time.</p>
               </div>
             )}
@@ -279,21 +286,36 @@ export default function CreateAuction() {
                   <div className="flex-1">
                     <p className="text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</p>
                     <div className="flex gap-2">
-                      <input 
-                        type="url" 
-                        placeholder="https://..." 
+                      <input
+                        type="url"
+                        value={imageUrlInput}
+                        onChange={(e) => setImageUrlInput(e.target.value)}
+                        placeholder="https://..."
                         className="input-field"
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            const val = e.currentTarget.value.trim();
+                            const val = imageUrlInput.trim();
                             if (val && imageUrls.length < 5) {
                               setImageUrls(prev => [...prev, val]);
-                              e.currentTarget.value = '';
+                              setImageUrlInput('');
                             }
                           }
                         }}
                       />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const val = imageUrlInput.trim();
+                          if (val && imageUrls.length < 5) {
+                            setImageUrls(prev => [...prev, val]);
+                            setImageUrlInput('');
+                          }
+                        }}
+                        className="btn-secondary px-3 flex items-center gap-1"
+                      >
+                        <Plus className="w-4 h-4" /> Add
+                      </button>
                     </div>
                   </div>
                 </div>

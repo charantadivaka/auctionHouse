@@ -12,6 +12,7 @@ import {
   IsUUID,
   IsUrl,
   Matches,
+  ValidateIf,
 } from 'class-validator';
 import { AuctionCondition } from '../auction.entity';
 
@@ -53,11 +54,12 @@ export class UpdateAuctionDto {
   @IsOptional()
   minBidIncrement?: number;
 
+  @ValidateIf((_, value) => value !== null)
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   @Max(99999999.99)
   @IsOptional()
-  reservePrice?: number;
+  reservePrice?: number | null;
 
   @IsDateString()
   @IsOptional()

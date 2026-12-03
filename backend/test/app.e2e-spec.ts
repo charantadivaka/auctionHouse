@@ -1,0 +1,91 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import * as request from 'supertest';
+import { DataSource } from 'typeorm';
+import { getQueueToken } from '@nestjs/bullmq';
+import { HealthController } from '../src/health/health.controller';
+import { AuctionsController } from '../src/auctions/auctions.controller';
+import { AuctionsService } from '../src/auctions/auctions.service';
+import { AuctionsGateway } from '../src/auctions/auctions.gateway';
+import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../src/common/guards/optional-jwt-auth.guard';
+import { RolesGuard } from '../src/common/guards/roles.guard';
+import { AdminController } from '../src/admin/admin.controller';
+import { AdminService } from '../src/admin/admin.service';
+import { UserRole } from '../src/users/user.entity';
+
+describe('API Pipeline & Guards (E2E)', () => {
+  let app: INestApplication;
+
+  const dataSourceMock = { query: jest.fn().mockResolvedValue([{ '?column?': 1 }]) };
+  const queueMock = { client: Promise.resolve({ ping: jest.fn().mockResolvedValue('PONG') }) };
+  const auctionsServiceMock = {
+    findAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 12, totalPages: 0 }),
+    findOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
+    create: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      controllers: [HealthController, AuctionsController, AdminController],
+      providers: [
+        { provide: DataSource, useValue: dataSourceMock },
+        { provide: getQueueToken('auctions'), useValue: queueMock },
+        { provide: AuctionsService, useValue: auctionsServiceMock },
+        { provide: AuctionsGateway, useValue: { server: { to: jest.fn().mockReturnThis(), emit: jest.fn() } } },
+        { provide: AdminService, useValue: { getStats: jest.fn().mockResolvedValue({ totalUsers: 1 }) } },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useValue({
+        canActivate: (ctx: any) => {
+          const req = ctx.switchToHttp().getRequest();
+          if (!req.headers.authorization) return false;
+          req.user = {
+            id: 'user-1',
+            role: req.headers['x-test-role'] === 'admin' ? UserRole.ADMIN : UserRole.USER,
+          };
+          return true;
+        },
+      })
+      .overrideGuard(OptionalJwtAuthGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('GET /health returns 200 when DB and Redis are healthy', async () => {
+    const res = await request(app.getHttpServer()).get('/health').expect(200);
+    expect(res.body.status).toBe('ok');
+    expect(res.body.database).toBe('up');
+    expect(res.body.redis).toBe('up');
+  });
+
+  it('GET /auctions/:id rejects malformed UUIDs with 400 via ParseUUIDPipe', async () => {
+    await request(app.getHttpServer()).get('/auctions/not-a-valid-uuid').expect(400);
+  });
+
+  it('POST /auctions rejects unauthenticated requests via JwtAuthGuard', async () => {
+    await request(app.getHttpServer()).post('/auctions').send({}).expect(403);
+  });
+
+  it('GET /admin/stats blocks non-admin users via RolesGuard', async () => {
+    await request(app.getHttpServer())
+      .get('/admin/stats')
+      .set('Authorization', 'Bearer mock')
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/admin/stats')
+      .set('Authorization', 'Bearer mock')
+      .set('x-test-role', 'admin')
+      .expect(200);
+  });
+});

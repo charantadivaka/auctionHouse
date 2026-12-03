@@ -15,10 +15,12 @@ export default function EditAuction() {
 
   const [categories, setCategories] = useState<any[]>([]);
   const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [imageUrlInput, setImageUrlInput] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [auctionType, setAuctionType] = useState<'timed' | 'manual'>('timed');
 
   const [form, setForm] = useState({
     title: '',
@@ -27,6 +29,7 @@ export default function EditAuction() {
     condition: 'good',
     minBidIncrement: '',
     reservePrice: '',
+    endTime: '',
     location: '',
     shippingInfo: '',
     videoUrl: '',
@@ -49,6 +52,13 @@ export default function EditAuction() {
           return;
         }
         setCategories(catsRes.data);
+        setAuctionType(auction.auctionType || 'timed');
+        const toLocalInput = (d?: string) => {
+          if (!d) return '';
+          const dt = new Date(d);
+          const off = dt.getTimezoneOffset() * 60000;
+          return new Date(dt.getTime() - off).toISOString().slice(0, 16);
+        };
         setForm({
           title: auction.title || '',
           description: auction.description || '',
@@ -56,6 +66,7 @@ export default function EditAuction() {
           condition: auction.condition || 'good',
           minBidIncrement: auction.minBidIncrement?.toString() || '1',
           reservePrice: auction.reservePrice?.toString() || '',
+          endTime: toLocalInput(auction.endTime),
           location: auction.location || '',
           shippingInfo: auction.shippingInfo || '',
           videoUrl: auction.videoUrl || '',
@@ -112,7 +123,8 @@ export default function EditAuction() {
         location: form.location ? form.location : undefined,
         shippingInfo: form.shippingInfo ? form.shippingInfo : undefined,
         minBidIncrement: form.minBidIncrement ? Number(form.minBidIncrement) : undefined,
-        reservePrice: form.reservePrice ? Number(form.reservePrice) : undefined,
+        reservePrice: form.reservePrice ? Number(form.reservePrice) : null,
+        endTime: auctionType === 'timed' && form.endTime ? new Date(form.endTime).toISOString() : undefined,
         images: imageUrls.filter(u => u.trim() !== ''),
         videoUrl: form.videoUrl || undefined,
       });
@@ -184,7 +196,7 @@ export default function EditAuction() {
           </div>
 
           <div className="card p-6 space-y-5">
-            <h2 className="text-base font-bold text-gray-900">Pricing</h2>
+            <h2 className="text-base font-bold text-gray-900">Pricing & Timing</h2>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment ($)</label>
@@ -197,10 +209,16 @@ export default function EditAuction() {
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price ($)</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input type="number" name="reservePrice" min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7" placeholder="Optional" />
+                  <input type="number" name="reservePrice" min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7" placeholder="Optional (clear to remove)" />
                 </div>
               </div>
             </div>
+            {auctionType === 'timed' && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time</label>
+                <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} className="input-field" />
+              </div>
+            )}
           </div>
 
           <div className="card p-6 space-y-5">
@@ -244,21 +262,36 @@ export default function EditAuction() {
                   <div className="flex-1">
                     <p className="text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</p>
                     <div className="flex gap-2">
-                      <input 
-                        type="url" 
-                        placeholder="https://..." 
+                      <input
+                        type="url"
+                        value={imageUrlInput}
+                        onChange={(e) => setImageUrlInput(e.target.value)}
+                        placeholder="https://..."
                         className="input-field"
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            const val = e.currentTarget.value.trim();
+                            const val = imageUrlInput.trim();
                             if (val && imageUrls.length < 5) {
                               setImageUrls(prev => [...prev, val]);
-                              e.currentTarget.value = '';
+                              setImageUrlInput('');
                             }
                           }
                         }}
                       />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const val = imageUrlInput.trim();
+                          if (val && imageUrls.length < 5) {
+                            setImageUrls(prev => [...prev, val]);
+                            setImageUrlInput('');
+                          }
+                        }}
+                        className="btn-secondary px-3 flex items-center gap-1"
+                      >
+                        <Plus className="w-4 h-4" /> Add
+                      </button>
                     </div>
                   </div>
                 </div>

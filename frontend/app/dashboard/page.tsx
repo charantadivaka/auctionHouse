@@ -197,6 +197,49 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* My Listings */}
+        <div className="mt-8 card overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+            <h2 className="font-bold text-gray-900 flex items-center gap-2">
+              <Package className="w-4 h-4 text-blue-500" /> My Recent Listings
+            </h2>
+            <Link href={`/profile/${user.id}`} className="text-xs text-indigo-600 hover:text-indigo-700 font-medium flex items-center gap-1">
+              View all <ArrowRight className="w-3 h-3" />
+            </Link>
+          </div>
+          {myAuctions.length === 0 ? (
+            <div className="py-10 text-center text-sm text-gray-400">
+              You haven&apos;t created any listings yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-6">
+              {myAuctions.map((auction) => (
+                <Link
+                  key={auction.id}
+                  href={`/auctions/${auction.id}`}
+                  className="border border-gray-100 rounded-xl p-4 hover:shadow-md hover:border-indigo-200 transition-all flex flex-col justify-between"
+                >
+                  <div>
+                    <span className={`badge mb-2 ${
+                      auction.status === 'active'
+                        ? 'badge-success'
+                        : auction.status === 'sold'
+                        ? 'badge-primary'
+                        : 'badge-gray'
+                    }`}>
+                      {auction.status}
+                    </span>
+                    <h3 className="font-semibold text-gray-900 text-sm line-clamp-1">{auction.title}</h3>
+                  </div>
+                  <p className="mt-3 text-base font-bold text-indigo-600">
+                    ${Number(auction.currentPrice).toFixed(2)}
+                  </p>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
       </main>
     </div>
   );

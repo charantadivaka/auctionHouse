@@ -9,6 +9,15 @@ import { User } from '../users/user.entity';
 export class RatingsController {
   constructor(private readonly ratingsService: RatingsService) {}
 
+  @UseGuards(JwtAuthGuard)
+  @Get('auction/:auctionId/mine')
+  async getMyRatingForAuction(
+    @Param('auctionId', ParseUUIDPipe) auctionId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.ratingsService.getMyRatingForAuction(user.id, auctionId);
+  }
+
   @Get('seller/:sellerId')
   async getSellerRatings(
     @Param('sellerId', ParseUUIDPipe) sellerId: string,

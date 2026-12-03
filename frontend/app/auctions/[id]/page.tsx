@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { socketManager } from '@/lib/socket';
 import Navbar from '@/components/Navbar';
+import CountdownTimer from '@/components/CountdownTimer';
+import toast from 'react-hot-toast';
 import { formatDistanceToNow } from 'date-fns';
 import {
   Clock, ArrowLeft, Heart, ShieldCheck, MapPin, Package,
@@ -53,25 +55,6 @@ const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
     return null;
   }
 };
-
-function CountdownTimer({ endTime }: { endTime: string }) {
-  const [timeLeft, setTimeLeft] = useState('');
-  useEffect(() => {
-    const update = () => {
-      const distance = new Date(endTime).getTime() - Date.now();
-      if (distance <= 0) { setTimeLeft('Ended'); return; }
-      const d = Math.floor(distance / 86400000);
-      const h = Math.floor((distance % 86400000) / 3600000);
-      const m = Math.floor((distance % 3600000) / 60000);
-      const s = Math.floor((distance % 60000) / 1000);
-      setTimeLeft(d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m ${s}s` : `${m}m ${s}s`);
-    };
-    update();
-    const t = setInterval(update, 1000);
-    return () => clearInterval(t);
-  }, [endTime]);
-  return <span>{timeLeft}</span>;
-}
 
 function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
   const [messages, setMessages] = useState<any[]>([]);
@@ -222,11 +205,10 @@ export default function AuctionDetails() {
         setBidsPage(1);
         if (user) {
           api.get(`/watchlist/check/${id}`).then(r => setIsWatchlisted(r.data.isWatchlisted)).catch(() => {});
-          if (fetchedAuction.status === 'sold' && fetchedAuction.creator?.id) {
-            api.get(`/ratings/seller/${fetchedAuction.creator.id}`).then(r => {
-              const mine = r.data.data?.find((rt: any) => rt.auction?.id === id);
-              if (mine) {
-                setUserRating(mine);
+          if (fetchedAuction.status === 'sold' && fetchedAuction.winnerId === user.id) {
+            api.get(`/ratings/auction/${id}/mine`).then(r => {
+              if (r.data) {
+                setUserRating(r.data);
                 setRatingSubmitted(true);
               }
             }).catch(() => {});
@@ -246,25 +228,28 @@ export default function AuctionDetails() {
     const socket = socketManager.getAuctionsSocket();
     socket.emit('joinAuction', id);
 
-    const onBid = (a: any) => { 
-      setAuction(a); 
-      setError(''); 
-      setBidLoading(false); 
-      // Reset bids page to 1 on new bid to show latest
-      api.get(`/bids/auction/${id}?page=1&limit=20`).then(r => {
-        setBids(r.data.data || []);
-        setTotalBids(r.data.total || 0);
-        setBidsPage(1);
-      }); 
-    };
-    const onEnded = (a: any) => { 
-      setAuction(a); 
+    const onBid = (a: any) => {
+      setAuction(a);
+      setError('');
+      setBidAmount('');
       setBidLoading(false);
-      api.get(`/bids/auction/${id}?page=1&limit=20`).then(r => {
-        setBids(r.data.data || []);
-        setTotalBids(r.data.total || 0);
-        setBidsPage(1);
-      }); 
+      if (a.latestBid) {
+        setBids((prev) => {
+          if (prev.some((b) => b.id === a.latestBid.id)) return prev;
+          return [a.latestBid, ...prev];
+        });
+        setTotalBids((t) => t + 1);
+      } else {
+        api.get(`/bids/auction/${id}?page=1&limit=20`).then(r => {
+          setBids(r.data.data || []);
+          setTotalBids(r.data.total || 0);
+          setBidsPage(1);
+        }).catch(() => {});
+      }
+    };
+    const onEnded = (a: any) => {
+      setAuction(a);
+      setBidLoading(false);
     };
     const onActivated = (a: any) => {
       setAuction(a);
@@ -299,18 +284,19 @@ export default function AuctionDetails() {
     const socket = socketManager.getAuctionsSocket();
     if (socket?.connected) {
       socket.emit('placeBid', { auctionId: id, amount: amountNum });
-      setBidAmount('');
     } else {
       // REST fallback when WebSocket is disconnected or blocked
       try {
         const res = await api.post(`/auctions/${id}/bid`, { amount: amountNum });
         setAuction(res.data);
         setBidAmount('');
-        api.get(`/bids/auction/${id}?page=1&limit=20`).then(r => {
-          setBids(r.data.data || []);
-          setTotalBids(r.data.total || 0);
-          setBidsPage(1);
-        });
+        if (res.data.latestBid) {
+          setBids((prev) => {
+            if (prev.some((b) => b.id === res.data.latestBid.id)) return prev;
+            return [res.data.latestBid, ...prev];
+          });
+          setTotalBids((t) => t + 1);
+        }
       } catch (err: any) {
         setError(err.response?.data?.message || 'Failed to place bid');
       } finally {
@@ -343,8 +329,9 @@ export default function AuctionDetails() {
     try {
       const res = await api.post(`/auctions/${id}/end`);
       setAuction(res.data);
+      toast.success('Auction ended successfully.');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to end auction');
+      toast.error(err.response?.data?.message || 'Failed to end auction');
     } finally {
       setEndingAuction(false);
     }
@@ -354,9 +341,10 @@ export default function AuctionDetails() {
     setDeletingAuction(true);
     try {
       await api.delete(`/auctions/${id}`);
+      toast.success('Auction deleted.');
       router.push('/dashboard');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to delete auction');
+      toast.error(err.response?.data?.message || 'Failed to delete auction');
       setDeletingAuction(false);
       setShowDeleteConfirm(false);
     }
@@ -367,8 +355,9 @@ export default function AuctionDetails() {
     try {
       const res = await api.post(`/auctions/${id}/pay`);
       setAuction(res.data);
+      toast.success('Payment confirmed!');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to confirm payment');
+      toast.error(err.response?.data?.message || 'Failed to confirm payment');
     } finally {
       setPaymentLoading(false);
     }
@@ -387,8 +376,9 @@ export default function AuctionDetails() {
       });
       setUserRating(res.data);
       setRatingSubmitted(true);
+      toast.success('Review submitted!');
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to submit rating');
+      toast.error(err.response?.data?.message || 'Failed to submit rating');
     } finally {
       setSubmittingRating(false);
     }
@@ -530,7 +520,7 @@ export default function AuctionDetails() {
               <h1 className="text-2xl font-extrabold text-gray-900 mb-3">{auction.title}</h1>
 
               {/* Seller actions (only visible to creator) */}
-              {isSeller && auction.status === 'active' && (
+              {isSeller && (auction.status === 'active' || auction.status === 'pending') && (
                 <div className="flex flex-wrap gap-2 mb-5 p-3 bg-indigo-50 rounded-xl border border-indigo-100">
                   <p className="text-xs text-indigo-700 font-medium w-full mb-1">Seller Actions</p>
                   <Link href={`/auctions/${id}/edit`} className="btn-secondary text-xs py-1.5 flex items-center gap-1">
@@ -656,12 +646,14 @@ export default function AuctionDetails() {
                 )}
               </div>
 
-              {auction.status === 'active' && (
+              {auction.status === 'active' && auction.auctionType !== 'manual' && (
                 <div className="flex items-center justify-center gap-2 text-sm font-medium mb-5">
-                  <Clock className={`w-4 h-4 ${isEndingSoon ? 'text-red-500' : 'text-indigo-500'}`} />
-                  <span className={isEndingSoon ? 'text-red-600 font-bold' : 'text-gray-700'}>
-                    <CountdownTimer endTime={auction.endTime} />
-                  </span>
+                  <CountdownTimer endTime={auction.endTime} />
+                </div>
+              )}
+              {auction.status === 'active' && auction.auctionType === 'manual' && (
+                <div className="flex items-center justify-center gap-2 text-xs font-semibold text-purple-700 bg-purple-50 rounded-full py-1.5 px-3 mb-5">
+                  Seller closes manually
                 </div>
               )}
 

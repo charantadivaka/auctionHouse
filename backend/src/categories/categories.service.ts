@@ -1,8 +1,12 @@
-import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, Inject, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type { Redis } from 'ioredis';
 import { Category } from './category.entity';
 import { CreateCategoryDto } from './dto/create-category.dto';
+
+const CATEGORIES_CACHE_KEY = 'categories:all';
+const CATEGORIES_CACHE_TTL = 600; // 10 minutes
 
 // FEAT-02: Default category definitions
 const DEFAULT_CATEGORIES = [
@@ -49,10 +53,30 @@ export class CategoriesService {
   constructor(
     @InjectRepository(Category)
     private categoriesRepository: Repository<Category>,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   async findAll(): Promise<Category[]> {
-    return this.categoriesRepository.find({ order: { name: 'ASC' } });
+    if (this.redis) {
+      try {
+        const cached = await this.redis.get(CATEGORIES_CACHE_KEY);
+        if (cached) {
+          return JSON.parse(cached);
+        }
+      } catch {
+        // Fallback cleanly to DB if Redis is unavailable
+      }
+    }
+
+    const categories = await this.categoriesRepository.find({ order: { name: 'ASC' } });
+
+    if (this.redis) {
+      await this.redis
+        .set(CATEGORIES_CACHE_KEY, JSON.stringify(categories), 'EX', CATEGORIES_CACHE_TTL)
+        .catch(() => null);
+    }
+
+    return categories;
   }
 
   async findOne(id: string): Promise<Category> {
@@ -73,7 +97,9 @@ export class CategoriesService {
     }
 
     const category = this.categoriesRepository.create(dto);
-    return this.categoriesRepository.save(category);
+    const saved = await this.categoriesRepository.save(category);
+    await this.redis?.del(CATEGORIES_CACHE_KEY).catch(() => null);
+    return saved;
   }
 
   // FEAT-02: Idempotent seed — safe to call on every startup
@@ -82,5 +108,6 @@ export class CategoriesService {
       conflictPaths: ['slug'],
       skipUpdateIfNoValuesChanged: true,
     });
+    await this.redis?.del(CATEGORIES_CACHE_KEY).catch(() => null);
   }
 }
