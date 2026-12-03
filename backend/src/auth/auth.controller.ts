@@ -7,7 +7,7 @@ import {
   ApiBearerAuth,
   ApiBody,
 } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, IsNotEmpty } from 'class-validator';
+import { IsEmail, IsString, MinLength, IsNotEmpty, IsOptional } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
@@ -53,6 +53,22 @@ class VerifyOtpDto {
   @IsString()
   @IsNotEmpty()
   otp: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  challengeToken?: string;
+}
+
+class ResendOtpDto {
+  @ApiProperty({ example: 'charan@example.com' })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' })
+  @IsString()
+  @IsNotEmpty()
+  challengeToken: string;
 }
 
 @ApiTags('auth')
@@ -84,14 +100,14 @@ export class AuthController {
   @ApiResponse({ status: 401, description: 'Invalid or expired OTP.' })
   @Post('verify-otp')
   verifyOtp(@Body() dto: VerifyOtpDto) {
-    return this.authService.verifyOtp(dto.email, dto.otp);
+    return this.authService.verifyOtp(dto.email, dto.otp, dto.challengeToken);
   }
 
   /** POST /auth/resend-otp — request a new OTP */
   @ApiOperation({ summary: 'Resend OTP email', description: 'Regenerates and resends the login OTP.' })
   @Post('resend-otp')
-  resendOtp(@Body() dto: ForgotPasswordDto) {
-    return this.authService.resendOtp(dto.email);
+  resendOtp(@Body() dto: ResendOtpDto) {
+    return this.authService.resendOtp(dto.email, dto.challengeToken);
   }
 
   /** POST /auth/refresh */

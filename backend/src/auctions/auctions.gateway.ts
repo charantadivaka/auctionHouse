@@ -8,9 +8,12 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { AuctionsService } from './auctions.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { User } from '../users/user.entity';
 
 // Read FRONTEND_URL at module-load time so the decorator gets the correct value
 const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -29,6 +32,8 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly auctionsService: AuctionsService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @InjectRepository(User)
+    private readonly usersRepository: Repository<User>,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -44,7 +49,13 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         const payload = this.jwtService.verify(token, {
           secret: this.configService.get('JWT_SECRET'),
         });
-        client.data.user = payload;
+        const user = await this.usersRepository.findOne({
+          where: { id: payload.sub },
+          select: ['id', 'isActive', 'role'],
+        });
+        if (user && user.isActive) {
+          client.data.user = { sub: user.id, role: user.role };
+        }
       }
     } catch (e) {
       // Allow anonymous connections for just viewing

@@ -1,7 +1,10 @@
 import { WebSocketGateway, WebSocketServer, OnGatewayConnection } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { User } from '../users/user.entity';
 
 // Read FRONTEND_URL at module-load time so the decorator gets the correct value
 const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
@@ -20,6 +23,8 @@ export class NotificationsGateway implements OnGatewayConnection {
   constructor(
     private jwtService: JwtService,
     private configService: ConfigService,
+    @InjectRepository(User)
+    private usersRepository: Repository<User>,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -35,9 +40,17 @@ export class NotificationsGateway implements OnGatewayConnection {
         const payload = this.jwtService.verify(token, {
           secret: this.configService.get('JWT_SECRET'),
         });
-        client.data.user = payload;
+        const user = await this.usersRepository.findOne({
+          where: { id: payload.sub },
+          select: ['id', 'isActive'],
+        });
+        if (!user || !user.isActive) {
+          client.disconnect();
+          return;
+        }
+        client.data.user = { sub: user.id };
         // Join a private room for this user to receive personal notifications
-        client.join(`user-${payload.sub}`);
+        client.join(`user-${user.id}`);
       } else {
         client.disconnect();
       }

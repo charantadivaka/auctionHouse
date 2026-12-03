@@ -65,7 +65,7 @@ export class AuctionsService {
         await this.auctionsQueue.add(
           'endAuction',
           { auctionId: savedAuction.id },
-          { delay, jobId: `auction-${savedAuction.id}` },
+          { delay, jobId: `auction-${savedAuction.id}-${savedAuction.endTime.getTime()}` },
         );
       }
     }
@@ -82,7 +82,33 @@ export class AuctionsService {
       }
     }
 
-    return savedAuction;
+    return this.sanitizeAuction(savedAuction, creatorId);
+  }
+
+  private sanitizeCreator(creator: any) {
+    if (!creator) return creator;
+    return {
+      id: creator.id,
+      name: creator.name,
+      avatarUrl: creator.avatarUrl ?? null,
+      sellerRating: creator.sellerRating ?? 0,
+      totalRatingsCount: creator.totalRatingsCount ?? 0,
+      isEmailVerified: creator.isEmailVerified ?? true,
+      createdAt: creator.createdAt,
+    };
+  }
+
+  sanitizeAuction(auction: any, viewerId?: string): any {
+    if (!auction) return auction;
+    const isCreator = Boolean(viewerId && auction.creator?.id === viewerId);
+    const hasReservePrice = auction.reservePrice !== null && auction.reservePrice !== undefined;
+    const { reservePrice: _rp, ...rest } = auction;
+    return {
+      ...rest,
+      hasReservePrice,
+      ...(isCreator ? { reservePrice: auction.reservePrice } : {}),
+      creator: auction.creator ? this.sanitizeCreator(auction.creator) : auction.creator,
+    };
   }
 
   async findAll(query: QueryAuctionDto) {
@@ -184,24 +210,8 @@ export class AuctionsService {
 
     const [items, total] = await qb.getManyAndCount();
 
-    for (const item of items) {
-      if (item.creator) {
-        const {
-          password: _pw,
-          refreshToken: _rt,
-          resetPasswordToken: _rpt,
-          resetPasswordExpires: _rpe,
-          emailVerificationToken: _evt,
-          emailVerificationExpires: _eve,
-          phone: _ph,
-          ...safeCreator
-        } = item.creator as any;
-        item.creator = safeCreator;
-      }
-    }
-
     return {
-      data: items,
+      data: items.map((item) => this.sanitizeAuction(item)),
       total,
       page: pageNumber,
       limit: limitNumber,
@@ -219,18 +229,14 @@ export class AuctionsService {
       throw new NotFoundException(`Auction with id "${id}" not found`);
     }
     if (auction.creator) {
-      const {
-        password: _pw,
-        refreshToken: _rt,
-        resetPasswordToken: _rpt,
-        resetPasswordExpires: _rpe,
-        emailVerificationToken: _evt,
-        emailVerificationExpires: _eve,
-        ...safeCreator
-      } = auction.creator as any;
-      auction.creator = safeCreator;
+      auction.creator = this.sanitizeCreator(auction.creator) as any;
     }
     return auction;
+  }
+
+  async findOnePublic(id: string, viewerId?: string): Promise<Auction> {
+    const auction = await this.findOneInternal(id);
+    return this.sanitizeAuction(auction, viewerId);
   }
 
   // Public fetch — increments viewCount. Use only for user-facing GET requests.
@@ -243,7 +249,7 @@ export class AuctionsService {
       auction.viewCount += 1; // reflect in returned object
     }
 
-    return auction;
+    return this.sanitizeAuction(auction, viewerId);
   }
 
   async update(id: string, updateDto: UpdateAuctionDto, userId: string): Promise<Auction> {
@@ -278,6 +284,8 @@ export class AuctionsService {
         );
       }
     }
+
+    const prevEndTimeMs = new Date(auction.endTime).getTime();
 
     let endTimeChanged = false;
     let validatedEndTime: Date | undefined;
@@ -330,16 +338,18 @@ export class AuctionsService {
     // BUG FIX: Reschedule BullMQ job if endTime changed
     if (
       endTimeChanged &&
+      saved.auctionType !== AuctionType.MANUAL &&
       saved.status !== AuctionStatus.CANCELLED &&
       saved.status !== AuctionStatus.SOLD
     ) {
+      await this.auctionsQueue.remove(`auction-${id}-${prevEndTimeMs}`).catch(() => null);
       await this.auctionsQueue.remove(`auction-${id}`).catch(() => null);
       const delay = new Date(saved.endTime).getTime() - Date.now();
       if (delay > 0) {
         await this.auctionsQueue.add(
           'endAuction',
           { auctionId: saved.id },
-          { delay, jobId: `auction-${saved.id}` },
+          { delay, jobId: `auction-${saved.id}-${new Date(saved.endTime).getTime()}` },
         );
       } else {
         // If the new end time is already in the past, end it immediately
@@ -347,7 +357,7 @@ export class AuctionsService {
       }
     }
 
-    return saved;
+    return this.sanitizeAuction(saved, userId);
   }
 
   async remove(id: string, userId: string, userRole: string): Promise<void> {
@@ -373,7 +383,11 @@ export class AuctionsService {
       }
     }
 
+    await this.auctionsQueue
+      .remove(`auction-${id}-${new Date(auction.endTime).getTime()}`)
+      .catch(() => null);
     await this.auctionsQueue.remove(`auction-${id}`).catch(() => null);
+    await this.auctionsQueue.remove(`activate-auction-${id}`).catch(() => null);
     await this.auctionsRepository.remove(auction);
   }
 
@@ -387,8 +401,18 @@ export class AuctionsService {
     await queryRunner.startTransaction();
     let outbidUserId: string | null = null;
     let auctionTitle = '';
+    let prevEndTimeMs: number | null = null;
+    let extendedEndTimeMs: number | null = null;
 
     try {
+      const bidder = await queryRunner.manager.findOne(User, {
+        where: { id: bidderId },
+        select: ['id', 'isActive'],
+      });
+      if (!bidder || !bidder.isActive) {
+        throw new ForbiddenException('Your account is inactive or suspended');
+      }
+
       // BUG FIX: Prevent N+1 memory exhaustion by avoiding fetching all bids
       const auction = await queryRunner.manager.findOne(Auction, {
         where: { id: auctionId },
@@ -399,6 +423,8 @@ export class AuctionsService {
       if (!auction) throw new NotFoundException('Auction not found');
       if (auction.status !== AuctionStatus.ACTIVE)
         throw new BadRequestException('Auction is not active');
+      if (auction.auctionType === AuctionType.TIMED && auction.endTime <= new Date())
+        throw new BadRequestException('Auction has already ended');
       if (auction.creator.id === bidderId)
         throw new BadRequestException('You cannot bid on your own auction');
 
@@ -438,19 +464,14 @@ export class AuctionsService {
       auction.currentPrice = amount;
 
       const now = new Date();
-      const timeLeft = auction.endTime.getTime() - now.getTime();
-      if (timeLeft < 30_000) {
-        auction.endTime = new Date(now.getTime() + 30_000);
-        // BUG-17: Always use the same job ID so repeated anti-snipe extensions
-        // correctly remove the previous job before scheduling a new one.
-        await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
-        await this.auctionsQueue
-          .add(
-            'endAuction',
-            { auctionId: auction.id },
-            { delay: 30_000, jobId: `auction-${auction.id}` },
-          )
-          .catch((e) => new Logger(AuctionsService.name).error('Failed to add extended job:', e));
+      if (auction.auctionType === AuctionType.TIMED) {
+        const timeLeft = auction.endTime.getTime() - now.getTime();
+        if (timeLeft > 0 && timeLeft < 30_000) {
+          prevEndTimeMs = auction.endTime.getTime();
+          const newEndTime = new Date(now.getTime() + 30_000);
+          auction.endTime = newEndTime;
+          extendedEndTimeMs = newEndTime.getTime();
+        }
       }
 
       await queryRunner.manager.save(Auction, auction);
@@ -462,22 +483,47 @@ export class AuctionsService {
       await queryRunner.release();
     }
 
+    // Reschedule BullMQ endAuction job only AFTER DB commit succeeds
+    if (extendedEndTimeMs !== null) {
+      if (prevEndTimeMs !== null) {
+        await this.auctionsQueue
+          .remove(`auction-${auctionId}-${prevEndTimeMs}`)
+          .catch(() => null);
+      }
+      await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
+      const delay = Math.max(0, extendedEndTimeMs - Date.now());
+      await this.auctionsQueue
+        .add(
+          'endAuction',
+          { auctionId },
+          { delay, jobId: `auction-${auctionId}-${extendedEndTimeMs}` },
+        )
+        .catch((e) => new Logger(AuctionsService.name).error('Failed to add extended job:', e));
+    }
+
     // Send notification outside of transaction
     if (outbidUserId) {
-      const notif = await this.notificationsService.create(
-        outbidUserId,
-        NotificationType.OUTBID,
-        `You have been outbid on "${auctionTitle}".`,
-        auctionId,
-      );
-      this.notificationsGateway.sendNotificationToUser(outbidUserId, notif);
+      try {
+        const notif = await this.notificationsService.create(
+          outbidUserId,
+          NotificationType.OUTBID,
+          `You have been outbid on "${auctionTitle}".`,
+          auctionId,
+        );
+        this.notificationsGateway.sendNotificationToUser(outbidUserId, notif);
+      } catch {
+        // Notification failure must never fail a committed bid
+      }
     }
 
     // BUG-02: Use findOneInternal so returning after bid doesn't inflate viewCount
-    return this.findOneInternal(auctionId);
+    return this.sanitizeAuction(await this.findOneInternal(auctionId));
   }
 
-  async endAuction(auctionId: string): Promise<Auction> {
+  async endAuction(
+    auctionId: string,
+    options: { force?: boolean } = {},
+  ): Promise<Auction | null> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -497,7 +543,25 @@ export class AuctionsService {
       // Allow ending PENDING auctions too (edge case: very short start→end window)
       if (auction.status !== AuctionStatus.ACTIVE && auction.status !== AuctionStatus.PENDING) {
         await queryRunner.rollbackTransaction();
-        return auction;
+        return null;
+      }
+
+      // Guard against stale BullMQ jobs firing before an anti-snipe-extended endTime
+      if (
+        !options.force &&
+        auction.auctionType === AuctionType.TIMED &&
+        auction.endTime.getTime() > Date.now()
+      ) {
+        const remainingDelay = auction.endTime.getTime() - Date.now();
+        await queryRunner.rollbackTransaction();
+        await this.auctionsQueue
+          .add(
+            'endAuction',
+            { auctionId: auction.id },
+            { delay: remainingDelay, jobId: `auction-${auction.id}-${auction.endTime.getTime()}` },
+          )
+          .catch(() => null);
+        return null;
       }
 
       const highestBid = await queryRunner.manager.findOne(Bid, {
@@ -542,32 +606,40 @@ export class AuctionsService {
         .increment({ id: winnerId }, 'totalPurchases', 1)
         .catch(() => null);
 
-      const notifWinner = await this.notificationsService.create(
-        winnerId,
-        NotificationType.AUCTION_WON,
-        `Congratulations! You won "${savedAuction.title}" for $${winnerAmount}.`,
-        savedAuction.id,
-      );
-      this.notificationsGateway.sendNotificationToUser(winnerId, notifWinner);
+      try {
+        const notifWinner = await this.notificationsService.create(
+          winnerId,
+          NotificationType.AUCTION_WON,
+          `Congratulations! You won "${savedAuction.title}" for $${winnerAmount}.`,
+          savedAuction.id,
+        );
+        this.notificationsGateway.sendNotificationToUser(winnerId, notifWinner);
 
-      const notifSeller = await this.notificationsService.create(
-        savedAuction.creator.id,
-        NotificationType.AUCTION_WON,
-        `Your item "${savedAuction.title}" has sold to a bidder for $${winnerAmount}.`,
-        savedAuction.id,
-      );
-      this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
+        const notifSeller = await this.notificationsService.create(
+          savedAuction.creator.id,
+          NotificationType.AUCTION_WON,
+          `Your item "${savedAuction.title}" has sold to a bidder for $${winnerAmount}.`,
+          savedAuction.id,
+        );
+        this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
+      } catch {
+        // Notification failure must not crash auction resolution
+      }
     } else if (savedAuction.status === AuctionStatus.CANCELLED) {
-      const notifSeller = await this.notificationsService.create(
-        savedAuction.creator.id,
-        NotificationType.AUCTION_ENDING, // Re-using type for ended
-        `Your auction "${savedAuction.title}" ended without a winner.`,
-        savedAuction.id,
-      );
-      this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
+      try {
+        const notifSeller = await this.notificationsService.create(
+          savedAuction.creator.id,
+          NotificationType.AUCTION_ENDING, // Re-using type for ended
+          `Your auction "${savedAuction.title}" ended without a winner.`,
+          savedAuction.id,
+        );
+        this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
+      } catch {
+        // Notification failure must not crash auction resolution
+      }
     }
 
-    return savedAuction;
+    return this.sanitizeAuction(savedAuction);
   }
 
   // FEAT-01: Activate a PENDING auction — called by BullMQ activateAuction job
@@ -580,7 +652,7 @@ export class AuctionsService {
   }
 
   // Manual auction end — seller triggers this explicitly
-  async manualEndAuction(auctionId: string, userId: string): Promise<Auction> {
+  async manualEndAuction(auctionId: string, userId: string): Promise<Auction | null> {
     const auction = await this.findOneInternal(auctionId);
     if (auction.creator.id !== userId) {
       throw new ForbiddenException('Only the seller can manually end this auction');
@@ -592,8 +664,11 @@ export class AuctionsService {
       throw new BadRequestException('Auction is not active');
     }
     // Cancel the BullMQ timed job if one exists
+    await this.auctionsQueue
+      .remove(`auction-${auctionId}-${new Date(auction.endTime).getTime()}`)
+      .catch(() => null);
     await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
-    return this.endAuction(auctionId);
+    return this.endAuction(auctionId, { force: true });
   }
 
   // FEAT-03: Check if a specific auction is in the user's watchlist
@@ -612,7 +687,7 @@ export class AuctionsService {
     });
 
     return {
-      data: items,
+      data: items.map((item) => this.sanitizeAuction(item, userId)),
       total,
       limit,
     };
@@ -651,6 +726,6 @@ export class AuctionsService {
       // notification failure must never break the payment flow
     }
 
-    return saved;
+    return this.sanitizeAuction(saved, userId);
   }
 }

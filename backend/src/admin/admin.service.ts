@@ -89,6 +89,9 @@ export class AdminService {
       throw new ForbiddenException('Cannot change status of admin users');
 
     user.isActive = !user.isActive;
+    if (!user.isActive) {
+      user.refreshToken = null;
+    }
     await this.usersRepository.save(user);
 
     return { isActive: user.isActive };

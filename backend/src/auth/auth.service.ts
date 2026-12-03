@@ -29,6 +29,18 @@ export class AuthService {
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
   ) {}
 
+  private hashToken(token: string): string {
+    return crypto.createHash('sha256').update(token).digest('hex');
+  }
+
+  private getRefreshSecret(): string {
+    const secret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!secret) {
+      throw new Error('JWT_REFRESH_SECRET environment variable is not set');
+    }
+    return secret;
+  }
+
   private generateAccessToken(user: User): string {
     return this.jwtService.sign(
       { sub: user.id, email: user.email, role: user.role },
@@ -38,11 +50,9 @@ export class AuthService {
 
   private generateRefreshToken(user: User): string {
     return this.jwtService.sign(
-      { sub: user.id, type: 'refresh' },
+      { sub: user.id, type: 'refresh', jti: crypto.randomUUID() },
       {
-        secret:
-          this.configService.get<string>('JWT_REFRESH_SECRET') ||
-          this.configService.get<string>('JWT_SECRET'),
+        secret: this.getRefreshSecret(),
         expiresIn: '30d',
       },
     );
@@ -113,8 +123,7 @@ export class AuthService {
         } else if (criteria.id) {
           qb.where('user.id = :id', { id: criteria.id });
         }
-        const user = await qb.getOne();
-        if (user) return user;
+        return await qb.getOne();
       }
     } catch {
       // Fallback for mock environments
@@ -174,24 +183,43 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    // Generate a 6-digit OTP and store it in Redis for 5 minutes
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // Generate a cryptographically secure 6-digit OTP and store it in Redis for 5 minutes
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const otpKey = `otp:${user.email}`;
     const attemptsKey = `otp_attempts:${user.email}`;
+    const cooldownKey = `otp_cooldown:${user.email}`;
 
     await this.redis.set(otpKey, otp, 'EX', 300); // 5 min TTL
     await this.redis.set(attemptsKey, '0', 'EX', 300);
+    await this.redis.set(cooldownKey, '1', 'EX', 60);
 
     await this.mailService.sendOtp(user.email, otp);
+
+    const challengeToken = this.jwtService.sign(
+      { sub: user.id, email: user.email, type: 'otp_challenge' },
+      { expiresIn: '10m' },
+    );
 
     return {
       requiresOtp: true,
       message: 'A 6-digit verification code has been sent to your email.',
       email: user.email,
+      challengeToken,
     };
   }
 
-  async verifyOtp(email: string, otp: string) {
+  async verifyOtp(email: string, otp: string, challengeToken?: string) {
+    if (challengeToken) {
+      try {
+        const challenge = this.jwtService.verify(challengeToken);
+        if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
+          throw new UnauthorizedException('Invalid login session');
+        }
+      } catch {
+        throw new UnauthorizedException('Login session expired. Please log in again.');
+      }
+    }
+
     const otpKey = `otp:${email}`;
     const attemptsKey = `otp_attempts:${email}`;
 
@@ -200,27 +228,35 @@ export class AuthService {
       throw new BadRequestException('OTP has expired. Please log in again to get a new code.');
     }
 
-    // Track failed attempts (max 5 before invalidating)
-    const attempts = parseInt((await this.redis.get(attemptsKey)) ?? '0', 10);
-    if (attempts >= 5) {
+    // Atomically increment attempt counter before comparing OTP to prevent concurrent brute-force
+    const attempt = await this.redis.incr(attemptsKey);
+    if (attempt > 5) {
       await this.redis.del(otpKey, attemptsKey);
       throw new BadRequestException('Too many failed attempts. Please log in again.');
     }
 
     if (storedOtp !== otp) {
-      await this.redis.incr(attemptsKey);
+      if (attempt === 5) {
+        await this.redis.del(otpKey, attemptsKey);
+      }
       throw new UnauthorizedException('Incorrect verification code. Please try again.');
     }
 
     // OTP is valid — clean up Redis keys
-    await this.redis.del(otpKey, attemptsKey);
+    await this.redis.del(otpKey, attemptsKey, `otp_cooldown:${email}`);
 
     const user = await this.usersRepository.findOneBy({ email });
     if (!user) throw new NotFoundException('User not found');
+    if (!user.isActive) {
+      throw new UnauthorizedException('Your account has been suspended');
+    }
+    if (!user.isEmailVerified) {
+      throw new UnauthorizedException('Please verify your email address before logging in');
+    }
 
     const accessToken = this.generateAccessToken(user);
     const refreshToken = this.generateRefreshToken(user);
-    user.refreshToken = await bcrypt.hash(refreshToken, 10);
+    user.refreshToken = await bcrypt.hash(this.hashToken(refreshToken), 10);
     await this.usersRepository.save(user);
 
     return {
@@ -230,7 +266,25 @@ export class AuthService {
     };
   }
 
-  async resendOtp(email: string) {
+  async resendOtp(email: string, challengeToken: string) {
+    if (!challengeToken) {
+      throw new UnauthorizedException('Valid login challenge is required to resend OTP');
+    }
+    try {
+      const challenge = this.jwtService.verify(challengeToken);
+      if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
+        throw new UnauthorizedException('Invalid login session');
+      }
+    } catch {
+      throw new UnauthorizedException('Login session expired. Please log in again.');
+    }
+
+    const cooldownKey = `otp_cooldown:${email}`;
+    const onCooldown = await this.redis.get(cooldownKey);
+    if (onCooldown) {
+      throw new BadRequestException('Please wait before requesting another verification code.');
+    }
+
     const user = await this.usersRepository.findOneBy({ email });
     if (!user) {
       throw new NotFoundException('User not found');
@@ -242,12 +296,13 @@ export class AuthService {
       throw new UnauthorizedException('Please verify your email address before logging in');
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = crypto.randomInt(100000, 1000000).toString();
     const otpKey = `otp:${user.email}`;
     const attemptsKey = `otp_attempts:${user.email}`;
 
     await this.redis.set(otpKey, otp, 'EX', 300); // 5 min TTL
     await this.redis.set(attemptsKey, '0', 'EX', 300);
+    await this.redis.set(cooldownKey, '1', 'EX', 60);
 
     await this.mailService.sendOtp(user.email, otp);
 
@@ -282,7 +337,7 @@ export class AuthService {
 
     const accessToken = this.generateAccessToken(user);
     const refreshToken = this.generateRefreshToken(user);
-    user.refreshToken = await bcrypt.hash(refreshToken, 10);
+    user.refreshToken = await bcrypt.hash(this.hashToken(refreshToken), 10);
     await this.usersRepository.save(user);
 
     return {
@@ -295,19 +350,21 @@ export class AuthService {
   async refreshTokens(refreshToken: string) {
     try {
       const payload = this.jwtService.verify(refreshToken, {
-        secret:
-          this.configService.get<string>('JWT_REFRESH_SECRET') ||
-          this.configService.get<string>('JWT_SECRET'),
+        secret: this.getRefreshSecret(),
       });
-      const user = await this.findUserWithSelect({ id: payload.sub }, ['refreshToken']);
-      if (!user || !user.refreshToken) throw new UnauthorizedException();
+      if (payload?.type !== 'refresh' || !payload?.sub) {
+        throw new UnauthorizedException('Invalid refresh token');
+      }
 
-      const isMatch = await bcrypt.compare(refreshToken, user.refreshToken);
+      const user = await this.findUserWithSelect({ id: payload.sub }, ['refreshToken']);
+      if (!user || !user.isActive || !user.refreshToken) throw new UnauthorizedException();
+
+      const isMatch = await bcrypt.compare(this.hashToken(refreshToken), user.refreshToken);
       if (!isMatch) throw new UnauthorizedException('Invalid refresh token');
 
       const newAccessToken = this.generateAccessToken(user);
       const newRefreshToken = this.generateRefreshToken(user);
-      user.refreshToken = await bcrypt.hash(newRefreshToken, 10);
+      user.refreshToken = await bcrypt.hash(this.hashToken(newRefreshToken), 10);
       await this.usersRepository.save(user);
 
       return { token: newAccessToken, refreshToken: newRefreshToken };

@@ -5,6 +5,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule } from '@nestjs/config';
 
 import { Auction } from './auction.entity';
+import { User } from '../users/user.entity';
 import { AuctionsService } from './auctions.service';
 import { AuctionsController } from './auctions.controller';
 import { AuctionsGateway } from './auctions.gateway';
@@ -12,7 +13,7 @@ import { AuctionProcessor } from './auction.processor';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Auction]),
+    TypeOrmModule.forFeature([Auction, User]),
     BullModule.registerQueue({
       name: 'auctions',
     }),

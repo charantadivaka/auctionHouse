@@ -43,7 +43,18 @@ export class BidsService {
     });
 
     return {
-      data: bids,
+      data: bids.map((b) => {
+        if (!b.auction) return b;
+        const { reservePrice: _rp, ...safeAuction } = b.auction as any;
+        return {
+          ...b,
+          auction: {
+            ...safeAuction,
+            hasReservePrice:
+              b.auction.reservePrice !== null && b.auction.reservePrice !== undefined,
+          },
+        };
+      }),
       total,
       page,
       limit,

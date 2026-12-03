@@ -11,7 +11,7 @@ import { Eye, EyeOff, Mail, Lock, AlertCircle, Gavel, ShieldCheck, ArrowLeft, Re
 function CredentialsStep({
   onSuccess,
 }: {
-  onSuccess: (email: string) => void;
+  onSuccess: (email: string, challengeToken: string) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,8 +25,8 @@ function CredentialsStep({
     setError('');
     setLoading(true);
     try {
-      await api.post('/auth/login', { email, password });
-      onSuccess(email);
+      const res = await api.post('/auth/login', { email, password });
+      onSuccess(email, res.data?.challengeToken || '');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to login. Please check your credentials.');
     } finally {
@@ -166,9 +166,11 @@ const RESEND_SECONDS = 60;
 
 function OtpStep({
   email,
+  challengeToken,
   onBack,
 }: {
   email: string;
+  challengeToken: string;
   onBack: () => void;
 }) {
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
@@ -228,7 +230,7 @@ function OtpStep({
     setError('');
     setLoading(true);
     try {
-      const res = await api.post('/auth/verify-otp', { email, otp });
+      const res = await api.post('/auth/verify-otp', { email, otp, challengeToken });
       const Cookies = (await import('js-cookie')).default;
       Cookies.set('token', res.data.token, { expires: 1 });
       if (res.data.refreshToken) {
@@ -249,7 +251,7 @@ function OtpStep({
     setResending(true);
     setError('');
     try {
-      await api.post('/auth/resend-otp', { email });
+      await api.post('/auth/resend-otp', { email, challengeToken });
       setCountdown(RESEND_SECONDS);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to resend code');
@@ -358,9 +360,11 @@ function OtpStep({
 export default function Login() {
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [otpEmail, setOtpEmail] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
 
-  const handleCredentialsSuccess = (email: string) => {
+  const handleCredentialsSuccess = (email: string, token: string) => {
     setOtpEmail(email);
+    setChallengeToken(token);
     setStep('otp');
   };
 
@@ -427,7 +431,7 @@ export default function Login() {
           {step === 'credentials' ? (
             <CredentialsStep onSuccess={handleCredentialsSuccess} />
           ) : (
-            <OtpStep email={otpEmail} onBack={() => setStep('credentials')} />
+            <OtpStep email={otpEmail} challengeToken={challengeToken} onBack={() => setStep('credentials')} />
           )}
 
           <p className="mt-6 text-center text-xs text-gray-400">

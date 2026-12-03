@@ -21,6 +21,39 @@ const getImageUrl = (path: string) => {
   return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
 };
 
+const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.slice(1).split('/')[0];
+      return /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? `https://www.youtube.com/embed/${id}` : null;
+    }
+
+    if (host === 'youtube.com' || host === 'www.youtube.com') {
+      if (parsed.pathname.startsWith('/embed/')) {
+        const id = parsed.pathname.split('/')[2] || '';
+        return /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? `https://www.youtube.com/embed/${id}` : null;
+      }
+      const v = parsed.searchParams.get('v') || '';
+      return /^[a-zA-Z0-9_-]{6,20}$/.test(v) ? `https://www.youtube.com/embed/${v}` : null;
+    }
+
+    if (host === 'vimeo.com' || host === 'www.vimeo.com' || host === 'player.vimeo.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const id = parts[parts.length - 1] || '';
+      return /^\d+$/.test(id) ? `https://player.vimeo.com/video/${id}` : null;
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 function CountdownTimer({ endTime }: { endTime: string }) {
   const [timeLeft, setTimeLeft] = useState('');
   useEffect(() => {
@@ -456,16 +489,26 @@ export default function AuctionDetails() {
             </div>
 
             {/* Video */}
-            {auction.videoUrl && (
-              <div className="card p-4">
-                <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2 mb-3">
-                  <Video className="w-4 h-4 text-indigo-500" /> Product Video
-                </h3>
-                <div className="aspect-video rounded-xl overflow-hidden bg-black">
-                  <iframe src={auction.videoUrl.replace('watch?v=', 'embed/')} className="w-full h-full" allowFullScreen title="Product video" />
+            {(() => {
+              const safeEmbedUrl = getSafeVideoEmbedUrl(auction.videoUrl);
+              if (!safeEmbedUrl) return null;
+              return (
+                <div className="card p-4">
+                  <h3 className="text-sm font-semibold text-gray-900 flex items-center gap-2 mb-3">
+                    <Video className="w-4 h-4 text-indigo-500" /> Product Video
+                  </h3>
+                  <div className="aspect-video rounded-xl overflow-hidden bg-black">
+                    <iframe
+                      src={safeEmbedUrl}
+                      className="w-full h-full"
+                      allowFullScreen
+                      sandbox="allow-scripts allow-same-origin allow-presentation"
+                      title="Product video"
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Details */}
             <div className="card p-6">
@@ -606,7 +649,7 @@ export default function AuctionDetails() {
                 <p className="text-4xl font-extrabold text-gray-900">
                   ${Number(auction.currentPrice).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                 </p>
-                {auction.reservePrice && (
+                {(auction.hasReservePrice ?? Boolean(auction.reservePrice)) && (
                   <p className={`text-xs mt-1.5 font-medium ${auction.isReserveMet ? 'text-green-600' : 'text-amber-600'}`}>
                     {auction.isReserveMet ? '✓ Reserve price met' : '⚠ Reserve price not met'}
                   </p>

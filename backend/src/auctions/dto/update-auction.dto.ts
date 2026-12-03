@@ -9,6 +9,8 @@ import {
   IsArray,
   IsEnum,
   IsUUID,
+  IsUrl,
+  Matches,
 } from 'class-validator';
 import { AuctionCondition } from '../auction.entity';
 
@@ -69,7 +71,10 @@ export class UpdateAuctionDto {
   @IsOptional()
   shippingInfo?: string;
 
-  @IsString()
   @IsOptional()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @Matches(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)\//i, {
+    message: 'Video URL must be a valid YouTube or Vimeo HTTPS link',
+  })
   videoUrl?: string;
 }

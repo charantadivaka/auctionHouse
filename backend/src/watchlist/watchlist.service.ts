@@ -77,7 +77,23 @@ export class WatchlistService {
     });
 
     return {
-      data: items.map((i) => i.auction),
+      data: items.map((i) => {
+        if (!i.auction) return i.auction;
+        const { reservePrice: _rp, ...safeAuction } = i.auction as any;
+        return {
+          ...safeAuction,
+          hasReservePrice:
+            i.auction.reservePrice !== null && i.auction.reservePrice !== undefined,
+          creator: i.auction.creator
+            ? {
+                id: i.auction.creator.id,
+                name: i.auction.creator.name,
+                avatarUrl: i.auction.creator.avatarUrl ?? null,
+                sellerRating: i.auction.creator.sellerRating ?? 0,
+              }
+            : null,
+        };
+      }),
       total,
       page,
       limit,

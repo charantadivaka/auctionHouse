@@ -128,7 +128,7 @@ export class AuctionsController {
   @Post(':id/end')
   async manualEnd(@Param('id') id: string, @CurrentUser() user: User) {
     const endedAuction = await this.auctionsService.manualEndAuction(id, user.id);
-    if (endedAuction) {
+    if (endedAuction && this.auctionsGateway?.server) {
       this.auctionsGateway.server.to(`auction-${id}`).emit('auctionEnded', endedAuction);
     }
     return endedAuction;

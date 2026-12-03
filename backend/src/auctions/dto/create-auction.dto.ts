@@ -9,6 +9,8 @@ import {
   IsArray,
   IsEnum,
   IsUUID,
+  IsUrl,
+  Matches,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AuctionCondition, AuctionType } from '../auction.entity';
@@ -88,7 +90,10 @@ export class CreateAuctionDto {
   auctionType?: AuctionType;
 
   @ApiPropertyOptional({ example: 'https://youtube.com/watch?v=example' })
-  @IsString()
   @IsOptional()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @Matches(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)\//i, {
+    message: 'Video URL must be a valid YouTube or Vimeo HTTPS link',
+  })
   videoUrl?: string;
 }

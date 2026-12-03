@@ -10,7 +10,8 @@ import {
   Delete,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
-import { UsersService, UpdateProfileDto } from './users.service';
+import { UsersService } from './users.service';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 import { User } from './user.entity';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -57,19 +58,9 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Public user profile (no sensitive fields).' })
   @ApiResponse({ status: 404, description: 'User not found.' })
   @Get(':id')
-  async findOne(@Param('id') id: string): Promise<Omit<User, 'password'>> {
+  async findOne(@Param('id') id: string) {
     const user = await this.usersService.findOne(id);
-    const {
-      password: _pw,
-      refreshToken: _rt,
-      resetPasswordToken: _rpt,
-      resetPasswordExpires: _rpe,
-      emailVerificationToken: _evt,
-      emailVerificationExpires: _eve,
-      phone: _phone,
-      ...rest
-    } = user as any;
-    return rest;
+    return this.usersService.sanitizePublicUser(user);
   }
 
   @ApiOperation({ summary: "Get a user's auction history" })

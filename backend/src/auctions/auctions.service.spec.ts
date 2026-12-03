@@ -210,4 +210,152 @@ describe('AuctionsService', () => {
       );
     });
   });
+
+  // ── P0 business logic & privacy regression tests ──────────────────────────
+
+  describe('placeBid() P0 guards', () => {
+    it('should reject bids on expired timed auctions instead of reviving them', async () => {
+      const expiredAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.TIMED,
+        endTime: new Date(Date.now() - 5000),
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', isActive: true })
+            .mockResolvedValueOnce(expiredAuction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(service.placeBid('auction-1', 'bidder-1', 150)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('should reject bids from suspended users', async () => {
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce({ id: 'bidder-1', isActive: false }),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(service.placeBid('auction-1', 'bidder-1', 150)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+    });
+
+    it('should not schedule an endAuction job for MANUAL auctions on bid', async () => {
+      const manualAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        endTime: new Date(Date.now() + 5000),
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', isActive: true })
+            .mockResolvedValueOnce(manualAuction)
+            .mockResolvedValueOnce(null),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(manualAuction);
+
+      await service.placeBid('auction-1', 'bidder-1', 100);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('endAuction() P0 guards', () => {
+    it('should not close a timed auction if endTime was extended into the future', async () => {
+      const extendedAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.TIMED,
+        endTime: new Date(Date.now() + 25000),
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(extendedAuction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const res = await service.endAuction('auction-1');
+      expect(res).toBeNull();
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.commitTransaction).not.toHaveBeenCalled();
+      expect(queue.add).toHaveBeenCalled();
+    });
+  });
+
+  describe('reservePrice & creator PII sanitization', () => {
+    it('should hide reservePrice and creator email from non-creators in findOne()', async () => {
+      const auction = makeAuction({
+        reservePrice: 999,
+        creator: {
+          id: 'seller-1',
+          name: 'Seller',
+          email: 'secret@example.com',
+          phone: '555-1234',
+        } as any,
+      });
+      repo.findOne.mockResolvedValue(auction);
+      repo.increment.mockResolvedValue(undefined);
+
+      const result: any = await service.findOne('auction-1', 'other-user');
+      expect(result.reservePrice).toBeUndefined();
+      expect(result.hasReservePrice).toBe(true);
+      expect(result.creator.email).toBeUndefined();
+      expect(result.creator.phone).toBeUndefined();
+    });
+
+    it('should include reservePrice for the auction creator in findOne()', async () => {
+      const auction = makeAuction({
+        reservePrice: 999,
+        creator: { id: 'seller-1', name: 'Seller', email: 'secret@example.com' } as any,
+      });
+      repo.findOne.mockResolvedValue(auction);
+
+      const result: any = await service.findOne('auction-1', 'seller-1');
+      expect(result.reservePrice).toBe(999);
+      expect(result.hasReservePrice).toBe(true);
+    });
+  });
 });

@@ -8,9 +8,12 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
+import { User } from '../users/user.entity';
 
 const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 
@@ -29,6 +32,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly chatService: ChatService,
+    @InjectRepository(User)
+    private readonly usersRepository: Repository<User>,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -44,14 +49,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const payload = this.jwtService.verify(token, {
           secret: this.configService.get('JWT_SECRET'),
         });
-        client.data.user = payload;
+        const user = await this.usersRepository.findOne({
+          where: { id: payload.sub },
+          select: ['id', 'name', 'isActive'],
+        });
+        if (!user || !user.isActive) {
+          return;
+        }
+        client.data.user = { sub: user.id, name: user.name };
 
         // Track online status
-        if (!this.onlineUsers.has(payload.sub)) {
-          this.onlineUsers.set(payload.sub, new Set());
+        if (!this.onlineUsers.has(user.id)) {
+          this.onlineUsers.set(user.id, new Set());
         }
-        this.onlineUsers.get(payload.sub)?.add(client.id);
-        this.server.emit('userOnline', { userId: payload.sub });
+        this.onlineUsers.get(user.id)?.add(client.id);
+        this.server.emit('userOnline', { userId: user.id });
       }
     } catch {}
   }
@@ -115,11 +127,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { auctionId: string; isTyping: boolean },
   ) {
-    if (!client.data.user) return;
+    if (!client.data.user || !data?.auctionId) return;
     client.to(`chat-${data.auctionId}`).emit('userTyping', {
       userId: client.data.user.sub,
-      userName: client.data.user.email,
-      isTyping: data.isTyping,
+      userName: client.data.user.name || 'User',
+      isTyping: Boolean(data.isTyping),
     });
   }
 }

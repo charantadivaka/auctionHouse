@@ -83,10 +83,22 @@ export class RatingsService {
     });
 
     return {
-      data: ratings.map((r) => ({
-        ...r,
-        reviewer: { id: r.reviewer.id, name: r.reviewer.name, avatarUrl: r.reviewer.avatarUrl },
-      })),
+      data: ratings.map((r) => {
+        let safeAuction = r.auction as any;
+        if (safeAuction) {
+          const { reservePrice: _rp, ...restAuction } = safeAuction;
+          safeAuction = {
+            ...restAuction,
+            hasReservePrice:
+              r.auction.reservePrice !== null && r.auction.reservePrice !== undefined,
+          };
+        }
+        return {
+          ...r,
+          auction: safeAuction,
+          reviewer: { id: r.reviewer.id, name: r.reviewer.name, avatarUrl: r.reviewer.avatarUrl },
+        };
+      }),
       total,
       page,
       limit,

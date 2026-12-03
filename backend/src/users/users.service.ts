@@ -10,14 +10,7 @@ import { User } from './user.entity';
 import { Follow } from './follow.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
-
-export interface UpdateProfileDto {
-  name?: string;
-  bio?: string;
-  location?: string;
-  phone?: string;
-  avatarUrl?: string;
-}
+import { UpdateProfileDto } from './dto/update-profile.dto';
 
 @Injectable()
 export class UsersService {
@@ -175,20 +168,30 @@ export class UsersService {
     return !!follow;
   }
 
+  sanitizePublicUser(user: User) {
+    return {
+      id: user.id,
+      name: user.name,
+      avatarUrl: user.avatarUrl ?? null,
+      bio: user.bio ?? null,
+      location: user.location ?? null,
+      followersCount: user.followersCount ?? 0,
+      followingCount: user.followingCount ?? 0,
+      sellerRating: user.sellerRating ?? 0,
+      totalRatingsCount: user.totalRatingsCount ?? 0,
+      totalSales: user.totalSales ?? 0,
+      totalPurchases: user.totalPurchases ?? 0,
+      isEmailVerified: user.isEmailVerified,
+      createdAt: user.createdAt,
+    };
+  }
+
   async getFollowers(userId: string) {
     const follows = await this.followRepository.find({
       where: { following: { id: userId } },
       relations: ['follower'],
     });
-    return follows.map((f) => {
-      const {
-        password: _pw,
-        refreshToken: _rt,
-        resetPasswordToken: _rpt,
-        ...u
-      } = f.follower as any;
-      return u;
-    });
+    return follows.map((f) => this.sanitizePublicUser(f.follower));
   }
 
   async getFollowing(userId: string) {
@@ -196,14 +199,6 @@ export class UsersService {
       where: { follower: { id: userId } },
       relations: ['following'],
     });
-    return follows.map((f) => {
-      const {
-        password: _pw,
-        refreshToken: _rt,
-        resetPasswordToken: _rpt,
-        ...u
-      } = f.following as any;
-      return u;
-    });
+    return follows.map((f) => this.sanitizePublicUser(f.following));
   }
 }

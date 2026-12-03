@@ -52,7 +52,7 @@ const mockRepo = () => ({
 
 const mockJwtService = () => ({
   sign: jest.fn(() => 'mock-token'),
-  verify: jest.fn(() => ({ sub: 'user-1', type: 'refresh' })),
+  verify: jest.fn((): any => ({ sub: 'user-1', type: 'refresh' })),
 });
 
 const mockConfigService = () => ({
@@ -86,6 +86,8 @@ describe('AuthService', () => {
   let service: AuthService;
   let repo: ReturnType<typeof mockRepo>;
   let mailService: ReturnType<typeof mockMailService>;
+  let redisClient: ReturnType<typeof mockRedisClient>;
+  let jwtService: ReturnType<typeof mockJwtService>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -102,6 +104,8 @@ describe('AuthService', () => {
     service = module.get<AuthService>(AuthService);
     repo = module.get(getRepositoryToken(User));
     mailService = module.get(MailService);
+    redisClient = module.get('REDIS_CLIENT');
+    jwtService = module.get(JwtService);
   });
 
   // ── register() ────────────────────────────────────────────────────────────
@@ -229,6 +233,79 @@ describe('AuthService', () => {
       await expect(
         service.resetPassword('test@example.com', 'anytoken', 'newpass'),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // ── verifyOtp() & refreshTokens() & resendOtp() (P0 security fixes) ───────
+
+  describe('verifyOtp()', () => {
+    it('should reject suspended users even with valid OTP', async () => {
+      redisClient.get.mockResolvedValue('123456');
+      redisClient.incr.mockResolvedValue(1);
+      repo.findOneBy.mockResolvedValue(makeUser({ isActive: false }));
+
+      await expect(service.verifyOtp('test@example.com', '123456')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('should lock out and delete OTP keys when atomic attempt counter exceeds 5', async () => {
+      redisClient.get.mockResolvedValue('123456');
+      redisClient.incr.mockResolvedValue(6);
+
+      await expect(service.verifyOtp('test@example.com', '123456')).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(redisClient.del).toHaveBeenCalledWith('otp:test@example.com', 'otp_attempts:test@example.com');
+    });
+  });
+
+  describe('resendOtp()', () => {
+    it('should reject unauthenticated resend requests without a challengeToken', async () => {
+      await expect(service.resendOtp('test@example.com', '')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('should reject resend during cooldown', async () => {
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        email: 'test@example.com',
+        type: 'otp_challenge',
+      });
+      redisClient.get.mockResolvedValue('1');
+
+      await expect(service.resendOtp('test@example.com', 'valid-challenge')).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+
+  describe('refreshTokens()', () => {
+    it('should reject rotated/different refresh token even if first 72 bytes match', async () => {
+      const prefix = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50);
+      const tokenA = prefix + '.sigA';
+      const tokenB = prefix + '.sigB';
+      const shaA = require('crypto').createHash('sha256').update(tokenA).digest('hex');
+
+      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
+      repo.findOneBy.mockResolvedValue(
+        makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: true }),
+      );
+
+      await expect(service.refreshTokens(tokenB)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('should reject suspended users on refreshTokens', async () => {
+      const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
+      const shaA = require('crypto').createHash('sha256').update(tokenA).digest('hex');
+
+      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
+      repo.findOneBy.mockResolvedValue(
+        makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: false }),
+      );
+
+      await expect(service.refreshTokens(tokenA)).rejects.toThrow(UnauthorizedException);
     });
   });
 });

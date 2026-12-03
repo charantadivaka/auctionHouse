@@ -21,7 +21,7 @@ export class AuctionProcessor extends WorkerHost {
       if (job.name === 'endAuction') {
         this.logger.log(`Processing endAuction job for auction ${job.data.auctionId}`);
         const endedAuction = await this.auctionsService.endAuction(job.data.auctionId);
-        if (endedAuction) {
+        if (endedAuction && this.auctionsGateway?.server) {
           this.auctionsGateway.server
             .to(`auction-${job.data.auctionId}`)
             .emit('auctionEnded', endedAuction);
@@ -30,8 +30,8 @@ export class AuctionProcessor extends WorkerHost {
         // FEAT-01: Activate a PENDING auction when its startTime arrives
         this.logger.log(`Activating pending auction ${job.data.auctionId}`);
         await this.auctionsService.activateAuction(job.data.auctionId);
-        const activated = await this.auctionsService.findOneInternal(job.data.auctionId).catch(() => null);
-        if (activated) {
+        const activated = await this.auctionsService.findOnePublic(job.data.auctionId).catch(() => null);
+        if (activated && this.auctionsGateway?.server) {
           this.auctionsGateway.server
             .to(`auction-${job.data.auctionId}`)
             .emit('auctionActivated', activated);
