@@ -19,9 +19,7 @@ function AuthCallbackContent() {
     if (token && refreshToken) {
       api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
         .then(res => {
-          Cookies.set('token', token, { expires: 30 });
-          Cookies.set('refreshToken', refreshToken, { expires: 30 });
-          login(token, res.data);
+          login(token, res.data, refreshToken);
           router.push('/dashboard');
         })
         .catch(() => {

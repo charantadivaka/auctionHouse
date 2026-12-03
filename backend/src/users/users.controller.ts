@@ -8,6 +8,7 @@ import {
   Query,
   Post,
   Delete,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { UsersService } from './users.service';
@@ -58,7 +59,7 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Public user profile (no sensitive fields).' })
   @ApiResponse({ status: 404, description: 'User not found.' })
   @Get(':id')
-  async findOne(@Param('id') id: string) {
+  async findOne(@Param('id', ParseUUIDPipe) id: string) {
     const user = await this.usersService.findOne(id);
     return this.usersService.sanitizePublicUser(user);
   }
@@ -69,7 +70,7 @@ export class UsersController {
   @ApiQuery({ name: 'limit', required: false, example: '10' })
   @Get(':id/auctions')
   async getAuctionHistory(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '10',
   ) {
@@ -79,14 +80,14 @@ export class UsersController {
   @ApiOperation({ summary: "Get a user's followers" })
   @ApiParam({ name: 'id', description: 'User UUID' })
   @Get(':id/followers')
-  async getFollowers(@Param('id') id: string) {
+  async getFollowers(@Param('id', ParseUUIDPipe) id: string) {
     return this.usersService.getFollowers(id);
   }
 
   @ApiOperation({ summary: 'Get users that a user is following' })
   @ApiParam({ name: 'id', description: 'User UUID' })
   @Get(':id/following')
-  async getFollowing(@Param('id') id: string) {
+  async getFollowing(@Param('id', ParseUUIDPipe) id: string) {
     return this.usersService.getFollowing(id);
   }
 
@@ -95,7 +96,7 @@ export class UsersController {
   @ApiParam({ name: 'id', description: 'Target user UUID' })
   @UseGuards(JwtAuthGuard)
   @Get(':id/is-following')
-  async isFollowing(@Param('id') id: string, @CurrentUser() user: User) {
+  async isFollowing(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return { isFollowing: await this.usersService.isFollowing(user.id, id) };
   }
 
@@ -104,7 +105,7 @@ export class UsersController {
   @ApiParam({ name: 'id', description: 'User UUID to follow' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/follow')
-  async follow(@Param('id') id: string, @CurrentUser() user: User) {
+  async follow(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.usersService.followUser(user.id, id);
   }
 
@@ -113,7 +114,7 @@ export class UsersController {
   @ApiParam({ name: 'id', description: 'User UUID to unfollow' })
   @UseGuards(JwtAuthGuard)
   @Delete(':id/follow')
-  async unfollow(@Param('id') id: string, @CurrentUser() user: User) {
+  async unfollow(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.usersService.unfollowUser(user.id, id);
   }
 }

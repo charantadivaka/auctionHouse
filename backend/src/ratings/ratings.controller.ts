@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Post, Body, Get, Param, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { RatingsService } from './ratings.service';
 import { CreateRatingDto } from './dto/create-rating.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -11,7 +11,7 @@ export class RatingsController {
 
   @Get('seller/:sellerId')
   async getSellerRatings(
-    @Param('sellerId') sellerId: string,
+    @Param('sellerId', ParseUUIDPipe) sellerId: string,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '10',
   ) {

@@ -20,6 +20,7 @@ import { AdminModule } from './admin/admin.module';
 import { ChatModule } from './chat/chat.module';
 import { MailModule } from './mail/mail.module';
 import { UploadsModule } from './uploads/uploads.module';
+import { HealthModule } from './health/health.module';
 
 @Module({
   imports: [
@@ -48,17 +49,30 @@ import { UploadsModule } from './uploads/uploads.module';
         database: config.get<string>('DB_NAME', 'auction_house'),
         autoLoadEntities: true,
         synchronize: config.get<string>('NODE_ENV') !== 'production',
+        migrations: [join(__dirname, 'migrations/*{.ts,.js}')],
+        migrationsRun: config.get<string>('NODE_ENV') === 'production',
       }),
     }),
     BullModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        connection: {
-          host: config.get<string>('REDIS_HOST', 'localhost'),
-          port: config.get<number>('REDIS_PORT', 6379),
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        const redisPassword = config.get<string>('REDIS_PASSWORD');
+        return {
+          connection: {
+            host: config.get<string>('REDIS_HOST', 'localhost'),
+            port: config.get<number>('REDIS_PORT', 6379),
+            ...(redisPassword ? { password: redisPassword } : {}),
+            maxRetriesPerRequest: null,
+          },
+          defaultJobOptions: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 2000 },
+            removeOnComplete: 100,
+            removeOnFail: 200,
+          },
+        };
+      },
     }),
     AuthModule,
     UsersModule,
@@ -72,6 +86,7 @@ import { UploadsModule } from './uploads/uploads.module';
     ChatModule,
     MailModule,
     UploadsModule,
+    HealthModule,
   ],
   providers: [
     {

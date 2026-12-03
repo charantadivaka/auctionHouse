@@ -231,12 +231,7 @@ function OtpStep({
     setLoading(true);
     try {
       const res = await api.post('/auth/verify-otp', { email, otp, challengeToken });
-      const Cookies = (await import('js-cookie')).default;
-      Cookies.set('token', res.data.token, { expires: 1 });
-      if (res.data.refreshToken) {
-        Cookies.set('refreshToken', res.data.refreshToken, { expires: 30 });
-      }
-      login(res.data.token, res.data.user);
+      login(res.data.token, res.data.user, res.data.refreshToken);
       router.push('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Invalid code. Please try again.');

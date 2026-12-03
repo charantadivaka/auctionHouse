@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { BidsService } from './bids.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -17,7 +17,7 @@ export class BidsController {
   @ApiResponse({ status: 200, description: 'Paginated bid list.' })
   @Get('auction/:auctionId')
   async findByAuction(
-    @Param('auctionId') auctionId: string,
+    @Param('auctionId', ParseUUIDPipe) auctionId: string,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '20',
   ) {

@@ -1,4 +1,4 @@
-import { Controller, Post, Delete, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Post, Delete, Get, Param, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { WatchlistService } from './watchlist.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -20,19 +20,28 @@ export class WatchlistController {
 
   // FEAT-03/BUG-12: Efficient single-item watchlist check
   @Get('check/:auctionId')
-  async checkWatchlist(@Param('auctionId') auctionId: string, @CurrentUser() user: User) {
+  async checkWatchlist(
+    @Param('auctionId', ParseUUIDPipe) auctionId: string,
+    @CurrentUser() user: User,
+  ) {
     const isWatchlisted = await this.watchlistService.isWatchlisted(user.id, auctionId);
     return { isWatchlisted };
   }
 
   @Post(':auctionId')
-  async addToWatchlist(@Param('auctionId') auctionId: string, @CurrentUser() user: User) {
+  async addToWatchlist(
+    @Param('auctionId', ParseUUIDPipe) auctionId: string,
+    @CurrentUser() user: User,
+  ) {
     await this.watchlistService.add(user.id, auctionId);
     return { success: true };
   }
 
   @Delete(':auctionId')
-  async removeFromWatchlist(@Param('auctionId') auctionId: string, @CurrentUser() user: User) {
+  async removeFromWatchlist(
+    @Param('auctionId', ParseUUIDPipe) auctionId: string,
+    @CurrentUser() user: User,
+  ) {
     await this.watchlistService.remove(user.id, auctionId);
     return { success: true };
   }

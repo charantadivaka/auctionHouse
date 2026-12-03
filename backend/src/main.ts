@@ -3,6 +3,7 @@ import { AppModule } from './app.module';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CategoriesService } from './categories/categories.service';
+import { CorsIoAdapter } from './common/adapters/cors-io.adapter';
 import helmet from 'helmet';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
@@ -34,6 +35,9 @@ async function bootstrap() {
     origin: frontendUrl,
     credentials: true,
   });
+
+  // Configure Socket.IO CORS dynamically from ConfigService after ConfigModule loads .env
+  app.useWebSocketAdapter(new CorsIoAdapter(app));
 
   // FEAT-02: Seed default categories on every startup (idempotent)
   try {

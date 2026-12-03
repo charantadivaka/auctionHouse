@@ -1,6 +1,11 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { User, UserRole } from '../users/user.entity';
@@ -17,6 +22,7 @@ export class AdminService {
     private usersRepository: Repository<User>,
     @InjectRepository(Auction)
     private auctionsRepository: Repository<Auction>,
+    private dataSource: DataSource,
     // BUG-07: Inject queue so we can remove scheduled endAuction jobs on cancel
     @InjectQueue('auctions') private auctionsQueue: Queue,
     private notificationsService: NotificationsService,
@@ -51,10 +57,12 @@ export class AdminService {
   }
 
   async getAllUsers(page: number = 1, limit: number = 20) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const [users, total] = await this.usersRepository.findAndCount({
       order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
       // BUG-05: Exclude password at DB level as defense-in-depth
       select: {
         id: true,
@@ -75,9 +83,9 @@ export class AdminService {
     return {
       data: users,
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
     };
   }
 
@@ -98,23 +106,53 @@ export class AdminService {
   }
 
   async cancelAuction(auctionId: string): Promise<void> {
-    const auction = await this.auctionsRepository.findOne({
-      where: { id: auctionId },
-      relations: ['creator'],
-    });
-    if (!auction) throw new NotFoundException('Auction not found');
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    // BUG-07: Also remove the scheduled BullMQ job so it doesn't fire after cancel
+    let saved: Auction;
+    let prevEndTimeMs: number | null = null;
+
+    try {
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id: auctionId },
+        lock: { mode: 'pessimistic_write' },
+        relations: ['creator'],
+      });
+      if (!auction) throw new NotFoundException('Auction not found');
+      if (auction.status === AuctionStatus.SOLD) {
+        throw new BadRequestException('Cannot cancel an auction that has already been sold');
+      }
+      if (auction.status === AuctionStatus.CANCELLED) {
+        await queryRunner.rollbackTransaction();
+        return;
+      }
+
+      prevEndTimeMs = auction.endTime ? new Date(auction.endTime).getTime() : null;
+      auction.status = AuctionStatus.CANCELLED;
+      saved = await queryRunner.manager.save(Auction, auction);
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    // Remove scheduled BullMQ jobs after DB commit
+    if (prevEndTimeMs !== null) {
+      await this.auctionsQueue.remove(`auction-${auctionId}-${prevEndTimeMs}`).catch(() => null);
+    }
     await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
-
-    auction.status = AuctionStatus.CANCELLED;
-    const saved = await this.auctionsRepository.save(auction);
+    await this.auctionsQueue.remove(`activate-auction-${auctionId}`).catch(() => null);
 
     // Notify connected clients via WebSocket
     if (this.auctionsGateway?.server) {
-      this.auctionsGateway.server
-        .to(`auction-${auctionId}`)
-        .emit('auctionEnded', saved);
+      const { reservePrice: _rp, ...safeSaved } = saved as any;
+      this.auctionsGateway.server.to(`auction-${auctionId}`).emit('auctionEnded', {
+        ...safeSaved,
+        hasReservePrice: saved.reservePrice !== null && saved.reservePrice !== undefined,
+      });
     }
 
     if (saved.creator?.id) {

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
+import { v4 as uuidv4 } from 'uuid';
 
 @Injectable()
 export class CloudinaryService {
@@ -41,15 +42,14 @@ export class CloudinaryService {
    */
   async uploadImage(
     fileBuffer: Buffer,
-    originalname: string,
+    _originalname: string,
   ): Promise<{ url: string; publicId: string }> {
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
           folder: 'auction-house',
           resource_type: 'image',
-          // Cloudinary auto-detects format; we pass the original name for context
-          public_id: originalname.replace(/\.[^/.]+$/, ''), // strip extension
+          public_id: uuidv4(),
           overwrite: false,
           unique_filename: true,
           // Optimisation: auto quality + format

@@ -6,7 +6,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, DataSource } from 'typeorm';
 import { Rating } from './rating.entity';
 import { User } from '../users/user.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
@@ -21,6 +21,7 @@ export class RatingsService {
     private usersRepository: Repository<User>,
     @InjectRepository(Auction)
     private auctionsRepository: Repository<Auction>,
+    private dataSource: DataSource,
   ) {}
 
   async create(reviewerId: string, dto: CreateRatingDto): Promise<Rating> {
@@ -28,58 +29,63 @@ export class RatingsService {
       throw new BadRequestException('You cannot rate yourself');
     }
 
-    const auction = await this.auctionsRepository.findOne({
-      where: { id: dto.auctionId },
-      relations: ['creator'],
-    });
-
-    if (!auction) throw new NotFoundException('Auction not found');
-    if (auction.status !== AuctionStatus.SOLD)
-      throw new BadRequestException('Auction is not sold yet');
-    if (auction.winnerId !== reviewerId)
-      throw new ForbiddenException('Only the winner can review the seller for this auction');
-    if (auction.creator.id !== dto.sellerId) throw new BadRequestException('Seller ID mismatch');
-
-    const existing = await this.ratingsRepository.findOne({
-      where: { reviewer: { id: reviewerId }, auction: { id: dto.auctionId } },
-    });
-
-    if (existing) {
-      throw new ConflictException('You have already rated this seller for this auction');
-    }
-
-    const rating = this.ratingsRepository.create({
-      reviewer: { id: reviewerId },
-      seller: { id: dto.sellerId },
-      auction: { id: dto.auctionId },
-      stars: dto.stars,
-      comment: dto.comment,
-    });
-
-    await this.ratingsRepository.save(rating);
-
-    // Update seller's average rating
-    const seller = await this.usersRepository.findOneBy({ id: dto.sellerId });
-    if (seller) {
-      const allRatings = await this.ratingsRepository.find({
-        where: { seller: { id: dto.sellerId } },
+    return this.dataSource.transaction(async (manager) => {
+      const auction = await manager.findOne(Auction, {
+        where: { id: dto.auctionId },
+        relations: ['creator'],
       });
-      const sum = allRatings.reduce((acc, r) => acc + r.stars, 0);
-      seller.totalRatingsCount = allRatings.length;
-      seller.sellerRating = sum / allRatings.length;
-      await this.usersRepository.save(seller);
-    }
 
-    return rating;
+      if (!auction) throw new NotFoundException('Auction not found');
+      if (auction.status !== AuctionStatus.SOLD)
+        throw new BadRequestException('Auction is not sold yet');
+      if (auction.winnerId !== reviewerId)
+        throw new ForbiddenException('Only the winner can review the seller for this auction');
+      if (auction.creator.id !== dto.sellerId) throw new BadRequestException('Seller ID mismatch');
+
+      const existing = await manager.findOne(Rating, {
+        where: { reviewer: { id: reviewerId }, auction: { id: dto.auctionId } },
+      });
+
+      if (existing) {
+        throw new ConflictException('You have already rated this seller for this auction');
+      }
+
+      const rating = manager.create(Rating, {
+        reviewer: { id: reviewerId },
+        seller: { id: dto.sellerId },
+        auction: { id: dto.auctionId },
+        stars: dto.stars,
+        comment: dto.comment,
+      });
+
+      const savedRating = await manager.save(Rating, rating);
+
+      // Compute seller's updated average rating via SQL aggregation inside the transaction
+      const stats = await manager
+        .createQueryBuilder(Rating, 'r')
+        .select('COUNT(r.id)', 'cnt')
+        .addSelect('COALESCE(AVG(r.stars), 0)', 'avg')
+        .where('r.sellerId = :sellerId', { sellerId: dto.sellerId })
+        .getRawOne();
+
+      const totalRatingsCount = parseInt(stats?.cnt ?? '0', 10);
+      const sellerRating = Number(parseFloat(stats?.avg ?? '0').toFixed(2));
+
+      await manager.update(User, { id: dto.sellerId }, { totalRatingsCount, sellerRating });
+
+      return savedRating;
+    });
   }
 
   async getBySeller(sellerId: string, page: number = 1, limit: number = 10) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 10));
     const [ratings, total] = await this.ratingsRepository.findAndCount({
       where: { seller: { id: sellerId } },
       relations: ['reviewer', 'auction'],
       order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
     });
 
     return {
@@ -100,9 +106,9 @@ export class RatingsService {
         };
       }),
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
     };
   }
 }

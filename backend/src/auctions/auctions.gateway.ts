@@ -15,18 +15,14 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
 
-// Read FRONTEND_URL at module-load time so the decorator gets the correct value
-const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-@WebSocketGateway({
-  cors: {
-    origin: frontendUrl,
-    credentials: true,
-  },
-})
+@WebSocketGateway()
 export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
+
+  private readonly bidRateLimit = new Map<string, { count: number; resetAt: number }>();
 
   constructor(
     private readonly auctionsService: AuctionsService,
@@ -62,15 +58,33 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  handleDisconnect(_client: Socket) {}
+  handleDisconnect(client: Socket) {
+    this.bidRateLimit.delete(client.id);
+  }
+
+  private checkBidRateLimit(key: string): boolean {
+    const now = Date.now();
+    const entry = this.bidRateLimit.get(key);
+    if (!entry || entry.resetAt <= now) {
+      this.bidRateLimit.set(key, { count: 1, resetAt: now + 10_000 });
+      return true;
+    }
+    if (entry.count >= 10) {
+      return false;
+    }
+    entry.count += 1;
+    return true;
+  }
 
   @SubscribeMessage('joinAuction')
   handleJoinAuction(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
+    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) return;
     client.join(`auction-${auctionId}`);
   }
 
   @SubscribeMessage('leaveAuction')
   handleLeaveAuction(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
+    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) return;
     client.leave(`auction-${auctionId}`);
   }
 
@@ -81,6 +95,24 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {
     if (!client.data.user) {
       client.emit('bidError', { message: 'You must be logged in to bid' });
+      return;
+    }
+
+    if (!this.checkBidRateLimit(client.data.user.sub || client.id)) {
+      client.emit('bidError', { message: 'Too many bid requests. Please slow down.' });
+      return;
+    }
+
+    if (
+      !data ||
+      typeof data.auctionId !== 'string' ||
+      !UUID_REGEX.test(data.auctionId) ||
+      typeof data.amount !== 'number' ||
+      !isFinite(data.amount) ||
+      data.amount <= 0 ||
+      data.amount > 99_999_999.99
+    ) {
+      client.emit('bidError', { message: 'Invalid auction ID or bid amount' });
       return;
     }
 

@@ -8,6 +8,7 @@ import {
   Delete,
   UseGuards,
   Query,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -22,7 +23,7 @@ import { CreateAuctionDto } from './dto/create-auction.dto';
 import { UpdateAuctionDto } from './dto/update-auction.dto';
 import { QueryAuctionDto } from './dto/query-auction.dto';
 import { PlaceBidDto } from './dto/place-bid.dto';
-import { Auction } from './auction.entity';
+import { Auction, AuctionStatus } from './auction.entity';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
@@ -73,7 +74,10 @@ export class AuctionsController {
   @ApiResponse({ status: 404, description: 'Auction not found.' })
   @UseGuards(OptionalJwtAuthGuard)
   @Get(':id')
-  async findOne(@Param('id') id: string, @CurrentUser() user: User | null): Promise<Auction> {
+  async findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: User | null,
+  ): Promise<Auction> {
     return this.auctionsService.findOne(id, user?.id);
   }
 
@@ -88,7 +92,7 @@ export class AuctionsController {
   @UseGuards(JwtAuthGuard)
   @Post(':id/bid')
   async placeBid(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PlaceBidDto,
     @CurrentUser() user: User,
   ) {
@@ -105,11 +109,18 @@ export class AuctionsController {
   @UseGuards(JwtAuthGuard)
   @Patch(':id')
   async update(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() updateDto: UpdateAuctionDto,
     @CurrentUser() user: User,
   ): Promise<Auction> {
-    return this.auctionsService.update(id, updateDto, user.id);
+    const updated = await this.auctionsService.update(id, updateDto, user.id);
+    if (
+      (updated.status === AuctionStatus.SOLD || updated.status === AuctionStatus.CANCELLED) &&
+      this.auctionsGateway?.server
+    ) {
+      this.auctionsGateway.server.to(`auction-${id}`).emit('auctionEnded', updated);
+    }
+    return updated;
   }
 
   @ApiBearerAuth('JWT')
@@ -117,7 +128,10 @@ export class AuctionsController {
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Delete(':id')
-  async remove(@Param('id') id: string, @CurrentUser() user: User): Promise<void> {
+  async remove(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: User,
+  ): Promise<void> {
     return this.auctionsService.remove(id, user.id, user.role);
   }
 
@@ -126,7 +140,7 @@ export class AuctionsController {
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/end')
-  async manualEnd(@Param('id') id: string, @CurrentUser() user: User) {
+  async manualEnd(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     const endedAuction = await this.auctionsService.manualEndAuction(id, user.id);
     if (endedAuction && this.auctionsGateway?.server) {
       this.auctionsGateway.server.to(`auction-${id}`).emit('auctionEnded', endedAuction);
@@ -139,7 +153,7 @@ export class AuctionsController {
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/pay')
-  async markAsPaid(@Param('id') id: string, @CurrentUser() user: User) {
+  async markAsPaid(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.auctionsService.markAsPaid(id, user.id);
   }
 }

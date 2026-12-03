@@ -11,12 +11,14 @@ export class BidsService {
   ) {}
 
   async findByAuction(auctionId: string, page: number = 1, limit: number = 20) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const [bids, total] = await this.bidsRepository.findAndCount({
       where: { auction: { id: auctionId } },
       relations: ['bidder'],
       order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
     });
 
     return {
@@ -27,19 +29,21 @@ export class BidsService {
           : null,
       })),
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
     };
   }
 
   async findByUser(userId: string, page: number = 1, limit: number = 20) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const [bids, total] = await this.bidsRepository.findAndCount({
       where: { bidder: { id: userId } },
       relations: ['auction'],
       order: { createdAt: 'DESC' },
-      skip: (page - 1) * limit,
-      take: limit,
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
     });
 
     return {
@@ -56,9 +60,9 @@ export class BidsService {
         };
       }),
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
     };
   }
 }

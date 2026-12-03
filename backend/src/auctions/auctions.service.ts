@@ -10,6 +10,7 @@ import { Repository, DataSource, Brackets } from 'typeorm';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { Bid } from '../bids/bid.entity';
 import { User } from '../users/user.entity';
+import { Category } from '../categories/category.entity';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { CreateAuctionDto } from './dto/create-auction.dto';
@@ -53,6 +54,14 @@ export class AuctionsService {
     });
 
     if (createAuctionDto.categoryId) {
+      if (typeof this.dataSource?.getRepository === 'function') {
+        const category = await this.dataSource
+          .getRepository(Category)
+          .findOneBy({ id: createAuctionDto.categoryId });
+        if (!category) {
+          throw new NotFoundException('Category not found');
+        }
+      }
       auction.category = { id: createAuctionDto.categoryId } as any;
     }
 
@@ -204,8 +213,8 @@ export class AuctionsService {
         break;
     }
 
-    const pageNumber = parseInt(page, 10) || 1;
-    const limitNumber = parseInt(limit, 10) || 12;
+    const pageNumber = Math.max(1, parseInt(page, 10) || 1);
+    const limitNumber = Math.min(100, Math.max(1, parseInt(limit, 10) || 12));
     qb.skip((pageNumber - 1) * limitNumber).take(limitNumber);
 
     const [items, total] = await qb.getManyAndCount();
@@ -283,6 +292,26 @@ export class AuctionsService {
           'Cannot change minimum bid increment after bids have been placed',
         );
       }
+      const imagesChanged =
+        updateDto.images !== undefined &&
+        JSON.stringify(updateDto.images) !== JSON.stringify(auction.images || []);
+      const categoryChanged =
+        updateDto.categoryId !== undefined &&
+        updateDto.categoryId !== (auction.category?.id ?? auction.categoryId);
+      if (
+        (updateDto.title !== undefined && updateDto.title !== auction.title) ||
+        (updateDto.description !== undefined && updateDto.description !== auction.description) ||
+        imagesChanged ||
+        (updateDto.condition !== undefined && updateDto.condition !== auction.condition) ||
+        (updateDto.location !== undefined && updateDto.location !== auction.location) ||
+        (updateDto.shippingInfo !== undefined && updateDto.shippingInfo !== auction.shippingInfo) ||
+        (updateDto.videoUrl !== undefined && updateDto.videoUrl !== auction.videoUrl) ||
+        categoryChanged
+      ) {
+        throw new BadRequestException(
+          'Cannot modify listing details after bids have been placed',
+        );
+      }
     }
 
     const prevEndTimeMs = new Date(auction.endTime).getTime();
@@ -330,6 +359,14 @@ export class AuctionsService {
     }
 
     if (updateDto.categoryId) {
+      if (typeof this.dataSource?.getRepository === 'function') {
+        const category = await this.dataSource
+          .getRepository(Category)
+          .findOneBy({ id: updateDto.categoryId });
+        if (!category) {
+          throw new NotFoundException('Category not found');
+        }
+      }
       auction.category = { id: updateDto.categoryId } as any;
     }
 
@@ -353,7 +390,10 @@ export class AuctionsService {
         );
       } else {
         // If the new end time is already in the past, end it immediately
-        await this.endAuction(saved.id);
+        const ended = await this.endAuction(saved.id, { force: true });
+        if (ended) {
+          return ended;
+        }
       }
     }
 
@@ -392,9 +432,20 @@ export class AuctionsService {
   }
 
   async placeBid(auctionId: string, bidderId: string, amount: number): Promise<Auction> {
-    if (typeof amount !== 'number' || isNaN(amount) || !isFinite(amount) || amount <= 0) {
-      throw new BadRequestException('A valid positive numeric bid amount is required');
+    if (
+      typeof amount !== 'number' ||
+      isNaN(amount) ||
+      !isFinite(amount) ||
+      amount <= 0 ||
+      amount > 99_999_999.99
+    ) {
+      throw new BadRequestException('Bid amount must be between $0.01 and $99,999,999.99');
     }
+    const normalizedAmount = Math.round(amount * 100) / 100;
+    if (Math.abs(normalizedAmount - amount) > 1e-9) {
+      throw new BadRequestException('Bid amount can have at most 2 decimal places');
+    }
+    amount = normalizedAmount;
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -679,17 +730,18 @@ export class AuctionsService {
   }
 
   async findMine(userId: string, limit: number = 4) {
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 4));
     const [items, total] = await this.auctionsRepository.findAndCount({
       where: { creator: { id: userId } },
       order: { createdAt: 'DESC' },
-      take: limit,
+      take: safeLimit,
       relations: ['creator', 'category'],
     });
 
     return {
       data: items.map((item) => this.sanitizeAuction(item, userId)),
       total,
-      limit,
+      limit: safeLimit,
     };
   }
 

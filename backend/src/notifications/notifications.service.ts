@@ -25,7 +25,14 @@ export class NotificationsService {
     return this.notificationsRepository.save(notification);
   }
 
-  async findByUser(userId: string, unreadOnly: boolean = false): Promise<Notification[]> {
+  async findByUser(
+    userId: string,
+    unreadOnly: boolean = false,
+    page: number = 1,
+    limit: number = 50,
+  ): Promise<Notification[]> {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
     const where: any = { user: { id: userId } };
     if (unreadOnly) {
       where.isRead = false;
@@ -33,6 +40,8 @@ export class NotificationsService {
     return this.notificationsRepository.find({
       where,
       order: { createdAt: 'DESC' },
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
     });
   }
 

@@ -11,6 +11,8 @@ import { Auction } from '../auctions/auction.entity';
 
 @Entity('bids')
 @Index(['auction', 'amount'])
+@Index(['auction', 'createdAt'])
+@Index(['bidder', 'createdAt'])
 export class Bid {
   @PrimaryGeneratedColumn('uuid')
   id: string;

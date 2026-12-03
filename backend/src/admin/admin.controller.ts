@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Patch, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -22,12 +22,12 @@ export class AdminController {
   }
 
   @Patch('users/:id/toggle-status')
-  async toggleUserStatus(@Param('id') id: string) {
+  async toggleUserStatus(@Param('id', ParseUUIDPipe) id: string) {
     return this.adminService.toggleUserStatus(id);
   }
 
   @Patch('auctions/:id/cancel')
-  async cancelAuction(@Param('id') id: string) {
+  async cancelAuction(@Param('id', ParseUUIDPipe) id: string) {
     await this.adminService.cancelAuction(id);
     return { success: true };
   }

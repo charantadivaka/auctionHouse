@@ -11,13 +11,14 @@ export class ChatService {
   ) {}
 
   async getMessages(auctionId: string, limit = 50) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const messages = await this.chatRepository.find({
       where: { auction: { id: auctionId } },
       relations: ['sender'],
-      order: { createdAt: 'ASC' },
-      take: limit,
+      order: { createdAt: 'DESC' },
+      take: safeLimit,
     });
-    return messages.map((m) => ({
+    return messages.reverse().map((m) => ({
       ...m,
       sender: m.sender
         ? { id: m.sender.id, name: m.sender.name, avatarUrl: m.sender.avatarUrl }

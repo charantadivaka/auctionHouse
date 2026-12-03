@@ -5,6 +5,7 @@ import {
   MinLength,
   MaxLength,
   Min,
+  Max,
   IsOptional,
   IsArray,
   IsEnum,
@@ -49,19 +50,22 @@ export class CreateAuctionDto {
   condition?: AuctionCondition;
 
   @ApiProperty({ example: 500.0, minimum: 0.01, description: 'Starting bid price in USD' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   startingPrice: number;
 
   @ApiPropertyOptional({ example: 10.0, minimum: 0.01, description: 'Minimum increment between bids' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   minBidIncrement?: number;
 
   @ApiPropertyOptional({ example: 1000.0, minimum: 0.01, description: 'Hidden reserve price; auction only sells if this is met' })
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   reservePrice?: number;
 

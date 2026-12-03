@@ -1,7 +1,14 @@
 import axios from 'axios';
 import Cookies from 'js-cookie';
+import { socketManager } from './socket';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
+const getCookieOptions = (days: number) => ({
+  expires: days,
+  sameSite: 'lax' as const,
+  secure: typeof window !== 'undefined' && window.location.protocol === 'https:',
+});
 
 export const api = axios.create({
   baseURL: API_URL,
@@ -69,6 +76,8 @@ api.interceptors.response.use(
       const refreshToken = Cookies.get('refreshToken');
 
       if (!refreshToken) {
+        isRefreshing = false;
+        processQueue(error, null);
         Cookies.remove('token');
         if (typeof window !== 'undefined') window.location.href = '/login';
         return Promise.reject(error);
@@ -80,11 +89,15 @@ api.interceptors.response.use(
         
         const { token, refreshToken: newRefreshToken } = res.data;
         
-        Cookies.set('token', token, { expires: 30 });
-        Cookies.set('refreshToken', newRefreshToken, { expires: 30 });
+        Cookies.set('token', token, getCookieOptions(30));
+        Cookies.set('refreshToken', newRefreshToken, getCookieOptions(30));
         
         api.defaults.headers.common['Authorization'] = 'Bearer ' + token;
         originalRequest.headers.Authorization = 'Bearer ' + token;
+
+        if (typeof window !== 'undefined') {
+          socketManager.reconnectAll();
+        }
         
         processQueue(null, token);
         return api(originalRequest);

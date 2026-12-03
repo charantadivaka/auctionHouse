@@ -5,6 +5,7 @@ import {
   MinLength,
   MaxLength,
   Min,
+  Max,
   IsOptional,
   IsArray,
   IsEnum,
@@ -40,18 +41,21 @@ export class UpdateAuctionDto {
   @IsOptional()
   condition?: AuctionCondition;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   startingPrice?: number;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   minBidIncrement?: number;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   reservePrice?: number;
 

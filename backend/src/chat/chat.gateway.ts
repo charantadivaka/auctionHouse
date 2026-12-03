@@ -15,10 +15,9 @@ import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
 
-const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @WebSocketGateway({
-  cors: { origin: frontendUrl, credentials: true },
   namespace: '/chat',
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
@@ -27,6 +26,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // Track online users: userId -> Set<socketId>
   private onlineUsers: Map<string, Set<string>> = new Map();
+  private messageRateLimit: Map<string, { count: number; resetAt: number }> = new Map();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -69,6 +69,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   handleDisconnect(client: Socket) {
+    this.messageRateLimit.delete(client.id);
     if (client.data.user) {
       const userId = client.data.user.sub;
       const sockets = this.onlineUsers.get(userId);
@@ -82,20 +83,47 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
+  private checkMessageRateLimit(key: string): boolean {
+    const now = Date.now();
+    const entry = this.messageRateLimit.get(key);
+    if (!entry || entry.resetAt <= now) {
+      this.messageRateLimit.set(key, { count: 1, resetAt: now + 10_000 });
+      return true;
+    }
+    if (entry.count >= 15) {
+      return false;
+    }
+    entry.count += 1;
+    return true;
+  }
+
   isUserOnline(userId: string): boolean {
     return (this.onlineUsers.get(userId)?.size ?? 0) > 0;
   }
 
   @SubscribeMessage('joinChatRoom')
   async handleJoin(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
-    client.join(`chat-${auctionId}`);
-    // Send last 50 messages on join
-    const messages = await this.chatService.getMessages(auctionId);
-    client.emit('chatHistory', messages);
+    if (!client.data.user) {
+      client.emit('chatError', { message: 'Must be logged in to view chat' });
+      return;
+    }
+    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) {
+      client.emit('chatError', { message: 'Invalid auction ID' });
+      return;
+    }
+    try {
+      client.join(`chat-${auctionId}`);
+      // Send last 50 messages on join
+      const messages = await this.chatService.getMessages(auctionId);
+      client.emit('chatHistory', messages);
+    } catch {
+      client.emit('chatError', { message: 'Failed to load chat history' });
+    }
   }
 
   @SubscribeMessage('leaveChatRoom')
   handleLeave(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
+    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) return;
     client.leave(`chat-${auctionId}`);
   }
 
@@ -108,13 +136,32 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.emit('chatError', { message: 'Must be logged in to chat' });
       return;
     }
-    if (!data.content?.trim()) return;
+    if (!this.checkMessageRateLimit(client.data.user.sub || client.id)) {
+      client.emit('chatError', { message: 'Sending messages too quickly. Please wait.' });
+      return;
+    }
+    if (
+      !data ||
+      typeof data.auctionId !== 'string' ||
+      !UUID_REGEX.test(data.auctionId) ||
+      typeof data.content !== 'string'
+    ) {
+      client.emit('chatError', { message: 'Invalid message payload' });
+      return;
+    }
+
+    const trimmed = data.content.trim();
+    if (!trimmed) return;
+    if (trimmed.length > 1000) {
+      client.emit('chatError', { message: 'Message cannot exceed 1000 characters' });
+      return;
+    }
 
     try {
       const msg = await this.chatService.saveMessage(
         data.auctionId,
         client.data.user.sub,
-        data.content.trim(),
+        trimmed,
       );
       this.server.to(`chat-${data.auctionId}`).emit('newMessage', msg);
     } catch (error) {
@@ -127,7 +174,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { auctionId: string; isTyping: boolean },
   ) {
-    if (!client.data.user || !data?.auctionId) return;
+    if (!client.data.user || !data?.auctionId || !UUID_REGEX.test(data.auctionId)) return;
     client.to(`chat-${data.auctionId}`).emit('userTyping', {
       userId: client.data.user.sub,
       userName: client.data.user.name || 'User',

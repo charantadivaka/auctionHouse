@@ -17,7 +17,7 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   unreadCount: number;
-  login: (token: string, user: User) => void;
+  login: (token: string, user: User, refreshToken?: string) => void;
   logout: () => void;
   clearUnread: () => void;
 }
@@ -81,23 +81,27 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user, fetchUnreadCount]);
 
-  const login = (token: string, userData: User) => {
-    Cookies.set('token', token, { expires: 7 });
+  const login = useCallback((token: string, userData: User, refreshToken?: string) => {
+    const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    Cookies.set('token', token, { expires: 7, sameSite: 'lax', secure });
+    if (refreshToken) {
+      Cookies.set('refreshToken', refreshToken, { expires: 30, sameSite: 'lax', secure });
+    }
     setUser(userData);
     socketManager.reconnectAll();
-  };
+  }, []);
 
   // BUG-11: Use window.location.replace instead of window.location.href for proper redirect
-  const logout = () => {
+  const logout = useCallback(() => {
     Cookies.remove('token');
     Cookies.remove('refreshToken');
     setUser(null);
     setUnreadCount(0);
     socketManager.disconnectAll();
     window.location.replace('/');
-  };
+  }, []);
 
-  const clearUnread = () => setUnreadCount(0);
+  const clearUnread = useCallback(() => setUnreadCount(0), []);
 
   return (
     <AuthContext.Provider value={{ user, loading, unreadCount, login, logout, clearUnread }}>

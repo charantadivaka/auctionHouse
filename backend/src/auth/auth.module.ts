@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, Inject, OnModuleDestroy } from '@nestjs/common';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -14,11 +14,15 @@ import { MailModule } from '../mail/mail.module';
 const RedisClientProvider = {
   provide: 'REDIS_CLIENT',
   inject: [ConfigService],
-  useFactory: (config: ConfigService) =>
-    new Redis({
+  useFactory: (config: ConfigService) => {
+    const password = config.get<string>('REDIS_PASSWORD');
+    return new Redis({
       host: config.get<string>('REDIS_HOST', 'localhost'),
       port: config.get<number>('REDIS_PORT', 6379),
-    }),
+      ...(password ? { password } : {}),
+      retryStrategy: (times: number) => Math.min(times * 100, 3000),
+    });
+  },
 };
 
 @Module({
@@ -45,4 +49,10 @@ const RedisClientProvider = {
   controllers: [AuthController],
   exports: [JwtModule, PassportModule],
 })
-export class AuthModule {}
+export class AuthModule implements OnModuleDestroy {
+  constructor(@Inject('REDIS_CLIENT') private readonly redis: Redis) {}
+
+  async onModuleDestroy() {
+    await this.redis.quit().catch(() => null);
+  }
+}

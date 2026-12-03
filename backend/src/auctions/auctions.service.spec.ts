@@ -74,6 +74,11 @@ describe('AuctionsService', () => {
   };
 
   const dataSource = {
+    getRepository: jest.fn(() => ({
+      count: jest.fn().mockResolvedValue(0),
+      findOneBy: jest.fn().mockResolvedValue({ id: 'cat-1' }),
+      increment: jest.fn().mockResolvedValue(undefined),
+    })),
     createQueryRunner: jest.fn(() => ({
       connect: jest.fn(),
       startTransaction: jest.fn(),
@@ -356,6 +361,33 @@ describe('AuctionsService', () => {
       const result: any = await service.findOne('auction-1', 'seller-1');
       expect(result.reservePrice).toBe(999);
       expect(result.hasReservePrice).toBe(true);
+    });
+  });
+
+  // ── P1 validation & bait-and-switch guards ────────────────────────────────
+
+  describe('P1 placeBid() & update() guards', () => {
+    it('should reject bids with more than 2 decimal places or above max limit', async () => {
+      await expect(service.placeBid('auction-1', 'bidder-1', 100.123)).rejects.toThrow(
+        BadRequestException,
+      );
+      await expect(service.placeBid('auction-1', 'bidder-1', 100_000_000)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('should block modifying listing title/description after bids exist', async () => {
+      const auction = makeAuction({ title: 'Rolex Watch', description: 'Authentic watch' });
+      repo.findOne.mockResolvedValue(auction);
+      dataSource.getRepository.mockReturnValueOnce({
+        count: jest.fn().mockResolvedValue(2),
+        findOneBy: jest.fn(),
+        increment: jest.fn(),
+      });
+
+      await expect(
+        service.update('auction-1', { title: 'Brick Instead' }, 'seller-1'),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });
