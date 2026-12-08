@@ -1,6 +1,17 @@
-import { IsOptional, IsString, IsEnum, IsNumberString } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsNumberString, IsIn } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AuctionStatus, AuctionCondition, AuctionType } from '../auction.entity';
+
+export const AUCTION_SORT_OPTIONS = [
+  'price_asc',
+  'price_desc',
+  'ending_soon',
+  'most_bids',
+  'newest',
+  'most_viewed',
+] as const;
+
+export type AuctionSortOption = (typeof AUCTION_SORT_OPTIONS)[number];
 
 export class QueryAuctionDto {
   @ApiPropertyOptional({
@@ -48,12 +59,12 @@ export class QueryAuctionDto {
 
   @ApiPropertyOptional({
     example: 'ending_soon',
-    enum: ['price_asc', 'price_desc', 'ending_soon', 'most_bids', 'newest', 'most_viewed'],
+    enum: AUCTION_SORT_OPTIONS,
     description: 'Sort order for results',
   })
   @IsOptional()
-  @IsString()
-  sort?: 'price_asc' | 'price_desc' | 'ending_soon' | 'most_bids' | 'newest' | 'most_viewed';
+  @IsIn(AUCTION_SORT_OPTIONS)
+  sort?: AuctionSortOption;
 
   @ApiPropertyOptional({ example: '1', description: 'Page number (1-indexed)' })
   @IsOptional()

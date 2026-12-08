@@ -10,6 +10,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateAuctionDto } from './create-auction.dto';
 import { UpdateAuctionDto } from './update-auction.dto';
+import { QueryAuctionDto } from './query-auction.dto';
 
 describe('Auction DTOs (image URL and field bounds validation)', () => {
   const validPayload = {
@@ -54,5 +55,14 @@ describe('Auction DTOs (image URL and field bounds validation)', () => {
     const errors = await validate(dto);
     const props = errors.map((e) => e.property);
     expect(props).toEqual(expect.arrayContaining(['images', 'location', 'shippingInfo']));
+  });
+
+  it('rejects unsupported sort options in QueryAuctionDto and accepts valid ones', async () => {
+    const validQuery = plainToInstance(QueryAuctionDto, { sort: 'most_bids' });
+    expect(await validate(validQuery)).toHaveLength(0);
+
+    const invalidQuery = plainToInstance(QueryAuctionDto, { sort: 'drop_table' });
+    const errors = await validate(invalidQuery);
+    expect(errors.map((e) => e.property)).toContain('sort');
   });
 });

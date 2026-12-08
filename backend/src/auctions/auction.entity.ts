@@ -124,6 +124,9 @@ export class Auction {
   @Column({ default: 0 })
   watcherCount: number;
 
+  @Column({ default: 0 })
+  bidsCount: number;
+
   @Column({ nullable: true })
   location: string;
 

@@ -149,8 +149,7 @@ export class AuctionsService {
     const qb = this.auctionsRepository
       .createQueryBuilder('auction')
       .leftJoinAndSelect('auction.creator', 'creator')
-      .leftJoinAndSelect('auction.category', 'cat')
-      .loadRelationCountAndMap('auction.bidsCount', 'auction.bids');
+      .leftJoinAndSelect('auction.category', 'cat');
 
     if (search) {
       qb.andWhere(
@@ -204,12 +203,16 @@ export class AuctionsService {
         qb.orderBy('auction.currentPrice', 'DESC');
         break;
       case 'ending_soon':
-        qb.orderBy('auction.endTime', 'ASC').andWhere('auction.status = :activeStatus', {
-          activeStatus: AuctionStatus.ACTIVE,
-        });
+        if (!status) {
+          qb.andWhere('auction.status = :activeStatus', {
+            activeStatus: AuctionStatus.ACTIVE,
+          });
+        }
+        // Order timed auctions ('timed' > 'manual') first, then earliest endTime
+        qb.orderBy('auction.auctionType', 'DESC').addOrderBy('auction.endTime', 'ASC');
         break;
       case 'most_bids':
-        qb.orderBy('(SELECT COUNT(*) FROM bids WHERE bids."auctionId" = auction.id)', 'DESC');
+        qb.orderBy('auction.bidsCount', 'DESC').addOrderBy('auction.createdAt', 'DESC');
         break;
       case 'most_viewed':
         qb.orderBy('auction.viewCount', 'DESC');
@@ -544,6 +547,7 @@ export class AuctionsService {
       };
 
       auction.currentPrice = amount;
+      auction.bidsCount = (Number(auction.bidsCount) || 0) + 1;
 
       const now = new Date();
       if (auction.auctionType === AuctionType.TIMED) {

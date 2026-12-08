@@ -62,6 +62,7 @@ describe('AuctionsService', () => {
       andWhere: jest.fn().mockReturnThis(),
       orWhere: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
       skip: jest.fn().mockReturnThis(),
       take: jest.fn().mockReturnThis(),
       getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
@@ -501,6 +502,50 @@ describe('AuctionsService', () => {
 
       const res = await service.endAuction('auction-1', { force: true });
       expect(res?.status).toBe(AuctionStatus.CANCELLED);
+    });
+  });
+
+  describe('findAll() sorting & filters', () => {
+    it('should order most_bids by auction.bidsCount instead of correlated subquery', async () => {
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+      };
+      repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+      await service.findAll({ sort: 'most_bids' });
+      expect(qb.orderBy).toHaveBeenCalledWith('auction.bidsCount', 'DESC');
+      expect(qb.addOrderBy).toHaveBeenCalledWith('auction.createdAt', 'DESC');
+    });
+
+    it('should not override explicit status filter when sort=ending_soon', async () => {
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+      };
+      repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+      await service.findAll({ status: AuctionStatus.PENDING, sort: 'ending_soon' });
+      expect(qb.andWhere).toHaveBeenCalledTimes(1);
+      expect(qb.andWhere).toHaveBeenCalledWith('auction.status = :status', {
+        status: AuctionStatus.PENDING,
+      });
+      expect(qb.orderBy).toHaveBeenCalledWith('auction.auctionType', 'DESC');
+      expect(qb.addOrderBy).toHaveBeenCalledWith('auction.endTime', 'ASC');
     });
   });
 });
