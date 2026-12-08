@@ -1,8 +1,16 @@
-import { Entity, PrimaryGeneratedColumn, ManyToOne, CreateDateColumn, Unique } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  ManyToOne,
+  CreateDateColumn,
+  Unique,
+  Index,
+} from 'typeorm';
 import { User } from './user.entity';
 
 @Entity('follows')
 @Unique(['follower', 'following'])
+@Index('idx_follow_following', ['following'])
 export class Follow {
   @PrimaryGeneratedColumn('uuid')
   id: string;

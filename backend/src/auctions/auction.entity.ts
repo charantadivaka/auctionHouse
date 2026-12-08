@@ -44,6 +44,12 @@ export enum PaymentStatus {
 @Index(['status', 'endTime'])
 // BUG-23: Index createdAt for efficient ORDER BY in default listing sort
 @Index('idx_auction_created_at', ['createdAt'])
+@Index('idx_auction_creator_status', ['creator', 'status'])
+@Index('idx_auction_creator_created_at', ['creator', 'createdAt'])
+@Index('idx_auction_category_status', ['category', 'status'])
+@Index('idx_auction_status_start_time', ['status', 'startTime'])
+@Index('idx_auction_status_created_at', ['status', 'createdAt'])
+@Index('idx_auction_status_current_price', ['status', 'currentPrice'])
 export class Auction {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -60,6 +66,7 @@ export class Auction {
   @ManyToOne(() => Category, (category) => category.auctions, {
     nullable: true,
     eager: false,
+    onDelete: 'SET NULL',
   })
   category: Category;
 
@@ -106,7 +113,7 @@ export class Auction {
   @Column({ type: 'timestamptz' })
   endTime: Date;
 
-  @ManyToOne(() => User, (user) => user.auctions)
+  @ManyToOne(() => User, (user) => user.auctions, { onDelete: 'CASCADE' })
   creator: User;
 
   @OneToMany(() => Bid, (bid) => bid.auction, { cascade: true })

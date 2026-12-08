@@ -19,6 +19,7 @@ export enum NotificationType {
 
 @Entity('notifications')
 @Index(['user', 'isRead'])
+@Index('idx_notification_user_created_at', ['user', 'createdAt'])
 export class Notification {
   @PrimaryGeneratedColumn('uuid')
   id: string;

@@ -5,6 +5,7 @@ import {
   OneToMany,
   CreateDateColumn,
   UpdateDateColumn,
+  Index,
 } from 'typeorm';
 import { Auction } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
@@ -18,6 +19,7 @@ export enum UserRole {
 }
 
 @Entity('users')
+@Index('idx_user_created_at', ['createdAt'])
 export class User {
   @PrimaryGeneratedColumn('uuid')
   id: string;

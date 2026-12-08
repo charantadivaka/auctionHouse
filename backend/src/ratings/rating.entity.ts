@@ -5,6 +5,7 @@ import {
   ManyToOne,
   CreateDateColumn,
   Unique,
+  Index,
   Check,
 } from 'typeorm';
 import { User } from '../users/user.entity';
@@ -12,6 +13,7 @@ import { Auction } from '../auctions/auction.entity';
 
 @Entity('ratings')
 @Unique(['reviewer', 'auction'])
+@Index('idx_rating_seller_created_at', ['seller', 'createdAt'])
 @Check('"stars" >= 1 AND "stars" <= 5')
 export class Rating {
   @PrimaryGeneratedColumn('uuid')
