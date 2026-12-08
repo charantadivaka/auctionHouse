@@ -1,0 +1,14 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": ".integration-spec.ts$",
+  "testTimeout": 90000,
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^@nestjs/swagger$": "<rootDir>/mocks/swagger.mock.ts",
+    "^uuid$": "<rootDir>/mocks/uuid.mock.ts"
+  }
+}
