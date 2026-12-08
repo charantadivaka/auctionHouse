@@ -22,6 +22,7 @@ import { QueryAuctionDto } from './dto/query-auction.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
+import { CloudinaryService } from '../uploads/cloudinary.service';
 
 @Injectable()
 export class AuctionsService {
@@ -33,6 +34,7 @@ export class AuctionsService {
     private notificationsService: NotificationsService,
     private notificationsGateway: NotificationsGateway,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
+    @Optional() private readonly cloudinaryService?: CloudinaryService,
   ) {}
 
   private toCents(value: number | string): number {
@@ -337,6 +339,7 @@ export class AuctionsService {
       }
     }
 
+    const prevImages = Array.isArray(auction.images) ? [...auction.images] : [];
     const prevEndTimeMs = new Date(auction.endTime).getTime();
 
     let endTimeChanged = false;
@@ -398,6 +401,14 @@ export class AuctionsService {
 
     const saved = await this.auctionsRepository.save(auction);
 
+    if (updateDto.images !== undefined && this.cloudinaryService) {
+      const nextSet = new Set(Array.isArray(saved.images) ? saved.images : []);
+      const removedImages = prevImages.filter((img) => !nextSet.has(img));
+      await Promise.all(
+        removedImages.map((img) => this.cloudinaryService!.deleteImageByUrl(img).catch(() => null)),
+      );
+    }
+
     // BUG FIX: Reschedule BullMQ job if endTime changed
     if (
       endTimeChanged &&
@@ -449,12 +460,22 @@ export class AuctionsService {
       }
     }
 
+    const imagesToDelete = Array.isArray(auction.images) ? [...auction.images] : [];
+
     await this.auctionsQueue
       .remove(`auction-${id}-${new Date(auction.endTime).getTime()}`)
       .catch(() => null);
     await this.auctionsQueue.remove(`auction-${id}`).catch(() => null);
     await this.auctionsQueue.remove(`activate-auction-${id}`).catch(() => null);
     await this.auctionsRepository.remove(auction);
+
+    if (imagesToDelete.length > 0 && this.cloudinaryService) {
+      await Promise.all(
+        imagesToDelete.map((img) =>
+          this.cloudinaryService!.deleteImageByUrl(img).catch(() => null),
+        ),
+      );
+    }
   }
 
   async placeBid(auctionId: string, bidderId: string, amount: number): Promise<Auction> {

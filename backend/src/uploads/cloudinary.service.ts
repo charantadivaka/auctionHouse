@@ -1,7 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
-import { v4 as uuidv4 } from 'uuid';
+import { join } from 'path';
+import { randomUUID } from 'crypto';
+
+const LOCAL_UPLOAD_FILENAME_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|jpeg|png|webp|gif)$/i;
 
 @Injectable()
 export class CloudinaryService {
@@ -49,7 +53,7 @@ export class CloudinaryService {
         {
           folder: 'auction-house',
           resource_type: 'image',
-          public_id: uuidv4(),
+          public_id: randomUUID(),
           overwrite: false,
           unique_filename: true,
           // Optimisation: auto quality + format
@@ -79,6 +83,40 @@ export class CloudinaryService {
       await cloudinary.uploader.destroy(publicId);
     } catch (err: any) {
       this.logger.error(`Cloudinary delete failed for ${publicId}: ${err.message}`);
+    }
+  }
+
+  /**
+   * Best-effort cleanup of an uploaded image URL (Cloudinary or local /uploads/).
+   * External URLs not hosted by this app are ignored.
+   */
+  async deleteImageByUrl(imageUrl: string): Promise<void> {
+    if (!imageUrl || typeof imageUrl !== 'string') return;
+    try {
+      const parsed = new URL(imageUrl);
+
+      if (
+        this.isConfigured &&
+        parsed.hostname.endsWith('res.cloudinary.com') &&
+        parsed.pathname.includes('/upload/')
+      ) {
+        const afterUpload = parsed.pathname.split('/upload/')[1] || '';
+        const match = afterUpload.match(/(?:v\d+\/)?(auction-house\/[^.?#]+)/i);
+        if (match?.[1]) {
+          const publicId = match[1].replace(/\.[a-z0-9]+$/i, '');
+          await this.deleteImage(publicId);
+        }
+        return;
+      }
+
+      const uploadsMatch = parsed.pathname.match(/\/uploads\/([^/?#]+)$/);
+      const filename = uploadsMatch?.[1];
+      if (filename && LOCAL_UPLOAD_FILENAME_REGEX.test(filename)) {
+        const fs = await import('fs/promises');
+        await fs.unlink(join(process.cwd(), 'uploads', filename)).catch(() => null);
+      }
+    } catch {
+      // Ignore malformed URLs or missing files during best-effort cleanup
     }
   }
 }

@@ -10,6 +10,7 @@ import { AuctionsService } from './auctions.service';
 import { AuctionsController } from './auctions.controller';
 import { AuctionsGateway } from './auctions.gateway';
 import { AuctionProcessor } from './auction.processor';
+import { UploadsModule } from '../uploads/uploads.module';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { AuctionProcessor } from './auction.processor';
     }),
     JwtModule,
     ConfigModule,
+    UploadsModule,
   ],
   providers: [AuctionsService, AuctionsGateway, AuctionProcessor],
   controllers: [AuctionsController],

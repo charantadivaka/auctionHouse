@@ -7,6 +7,7 @@ import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
+import { CloudinaryService } from '../uploads/cloudinary.service';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -107,6 +108,10 @@ describe('AuctionsService', () => {
     set: jest.fn().mockResolvedValue('OK'),
   };
 
+  const cloudinaryService = {
+    deleteImageByUrl: jest.fn().mockResolvedValue(undefined),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
@@ -119,6 +124,7 @@ describe('AuctionsService', () => {
         { provide: NotificationsService, useValue: notificationsService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
         { provide: 'REDIS_CLIENT', useValue: redis },
+        { provide: CloudinaryService, useValue: cloudinaryService },
       ],
     }).compile();
 
@@ -671,6 +677,44 @@ describe('AuctionsService', () => {
         { auctionId: futureAuction.id },
         expect.objectContaining({ jobId: `activate-auction-${futureAuction.id}` }),
       );
+    });
+  });
+
+  describe('image cleanup on update() and remove()', () => {
+    it('deletes only removed images when update() replaces images array', async () => {
+      const auction = makeAuction({
+        images: ['https://example.com/keep.jpg', 'https://example.com/remove.jpg'],
+      });
+      repo.findOne.mockResolvedValueOnce(auction);
+      repo.save.mockResolvedValueOnce({
+        ...auction,
+        images: ['https://example.com/keep.jpg', 'https://example.com/new.jpg'],
+      });
+
+      await service.update(
+        'auction-1',
+        { images: ['https://example.com/keep.jpg', 'https://example.com/new.jpg'] },
+        'seller-1',
+      );
+
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledTimes(1);
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith(
+        'https://example.com/remove.jpg',
+      );
+    });
+
+    it('deletes all auction images after remove()', async () => {
+      const auction = makeAuction({
+        images: ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
+      });
+      repo.findOne.mockResolvedValueOnce(auction);
+      repo.remove.mockResolvedValueOnce(auction);
+
+      await service.remove('auction-1', 'seller-1', 'user');
+
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledTimes(2);
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/a.jpg');
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/b.jpg');
     });
   });
 });
