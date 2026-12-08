@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ChatService } from './chat.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { LimitQueryDto } from '../common/dto/pagination-query.dto';
 
 @Controller('chat')
 @UseGuards(JwtAuthGuard)
@@ -10,8 +11,8 @@ export class ChatController {
   @Get(':auctionId')
   async getMessages(
     @Param('auctionId', ParseUUIDPipe) auctionId: string,
-    @Query('limit') limit: string = '50',
+    @Query() query: LimitQueryDto,
   ) {
-    return this.chatService.getMessages(auctionId, parseInt(limit, 10));
+    return this.chatService.getMessages(auctionId, query.limit ?? 50);
   }
 }

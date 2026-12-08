@@ -13,6 +13,7 @@ import { CreateRatingDto } from './dto/create-rating.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 
 @Controller('ratings')
 export class RatingsController {
@@ -30,10 +31,9 @@ export class RatingsController {
   @Get('seller/:sellerId')
   async getSellerRatings(
     @Param('sellerId', ParseUUIDPipe) sellerId: string,
-    @Query('page') page: string = '1',
-    @Query('limit') limit: string = '10',
+    @Query() query: PaginationQueryDto,
   ) {
-    return this.ratingsService.getBySeller(sellerId, parseInt(page, 10), parseInt(limit, 10));
+    return this.ratingsService.getBySeller(sellerId, query.page ?? 1, query.limit ?? 10);
   }
 
   @UseGuards(JwtAuthGuard)

@@ -1,6 +1,7 @@
 import { IsOptional, IsString, IsEnum, IsNumberString, IsIn } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AuctionStatus, AuctionCondition, AuctionType } from '../auction.entity';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 
 export const AUCTION_SORT_OPTIONS = [
   'price_asc',
@@ -13,7 +14,7 @@ export const AUCTION_SORT_OPTIONS = [
 
 export type AuctionSortOption = (typeof AUCTION_SORT_OPTIONS)[number];
 
-export class QueryAuctionDto {
+export class QueryAuctionDto extends PaginationQueryDto {
   @ApiPropertyOptional({
     example: 'rolex',
     description: 'Full-text search on title and description',
@@ -65,14 +66,4 @@ export class QueryAuctionDto {
   @IsOptional()
   @IsIn(AUCTION_SORT_OPTIONS)
   sort?: AuctionSortOption;
-
-  @ApiPropertyOptional({ example: '1', description: 'Page number (1-indexed)' })
-  @IsOptional()
-  @IsNumberString()
-  page?: string;
-
-  @ApiPropertyOptional({ example: '12', description: 'Results per page' })
-  @IsOptional()
-  @IsNumberString()
-  limit?: string;
 }

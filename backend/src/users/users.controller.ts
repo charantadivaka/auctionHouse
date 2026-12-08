@@ -10,22 +10,15 @@ import {
   Delete,
   ParseUUIDPipe,
 } from '@nestjs/common';
-import {
-  ApiTags,
-  ApiBearerAuth,
-  ApiOperation,
-  ApiParam,
-  ApiQuery,
-  ApiResponse,
-} from '@nestjs/swagger';
+import { ApiTags, ApiBearerAuth, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
-import { User } from './user.entity';
+import { User, UserRole } from './user.entity';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
-import { UserRole } from './user.entity';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
 
 @ApiTags('users')
 @Controller('users')
@@ -37,13 +30,11 @@ export class UsersController {
     summary: '[Admin] List all users',
     description: 'Paginated list of all registered users. Admin role required.',
   })
-  @ApiQuery({ name: 'page', required: false, example: '1' })
-  @ApiQuery({ name: 'limit', required: false, example: '20' })
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
   @Get()
-  async findAll(@Query('page') page: string = '1', @Query('limit') limit: string = '20') {
-    return this.usersService.findAll(parseInt(page, 10), parseInt(limit, 10));
+  async findAll(@Query() query: PaginationQueryDto) {
+    return this.usersService.findAll(query.page ?? 1, query.limit ?? 20);
   }
 
   @ApiBearerAuth('JWT')
@@ -79,15 +70,12 @@ export class UsersController {
 
   @ApiOperation({ summary: "Get a user's auction history" })
   @ApiParam({ name: 'id', description: 'User UUID' })
-  @ApiQuery({ name: 'page', required: false, example: '1' })
-  @ApiQuery({ name: 'limit', required: false, example: '10' })
   @Get(':id/auctions')
   async getAuctionHistory(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('page') page: string = '1',
-    @Query('limit') limit: string = '10',
+    @Query() query: PaginationQueryDto,
   ) {
-    return this.usersService.getAuctionHistory(id, parseInt(page, 10), parseInt(limit, 10));
+    return this.usersService.getAuctionHistory(id, query.page ?? 1, query.limit ?? 10);
   }
 
   @ApiOperation({ summary: "Get a user's followers" })

@@ -148,8 +148,8 @@ export class AuctionsService {
       minPrice,
       maxPrice,
       sort,
-      page = '1',
-      limit = '12',
+      page = 1,
+      limit = 12,
     } = query;
 
     const qb = this.auctionsRepository
@@ -229,8 +229,8 @@ export class AuctionsService {
         break;
     }
 
-    const pageNumber = Math.max(1, parseInt(page, 10) || 1);
-    const limitNumber = Math.min(100, Math.max(1, parseInt(limit, 10) || 12));
+    const pageNumber = Math.max(1, Number(page) || 1);
+    const limitNumber = Math.min(100, Math.max(1, Number(limit) || 12));
     qb.skip((pageNumber - 1) * limitNumber).take(limitNumber);
 
     const [items, total] = await qb.getManyAndCount();

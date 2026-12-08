@@ -3,6 +3,7 @@ import { NotificationsService } from './notifications.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
+import { NotificationQueryDto } from './dto/notification-query.dto';
 
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -10,17 +11,12 @@ export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get()
-  async getMyNotifications(
-    @CurrentUser() user: User,
-    @Query('unreadOnly') unreadOnly?: string,
-    @Query('page') page: string = '1',
-    @Query('limit') limit: string = '50',
-  ) {
+  async getMyNotifications(@CurrentUser() user: User, @Query() query: NotificationQueryDto) {
     return this.notificationsService.findByUser(
       user.id,
-      unreadOnly === 'true',
-      parseInt(page, 10),
-      parseInt(limit, 10),
+      query.unreadOnly === 'true',
+      query.page ?? 1,
+      query.limit ?? 50,
     );
   }
 

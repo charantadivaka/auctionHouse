@@ -65,4 +65,15 @@ describe('Auction DTOs (image URL and field bounds validation)', () => {
     const errors = await validate(invalidQuery);
     expect(errors.map((e) => e.property)).toContain('sort');
   });
+
+  it('validates inherited page and limit bounds on QueryAuctionDto', async () => {
+    const valid = plainToInstance(QueryAuctionDto, { page: '2', limit: '24' });
+    expect(await validate(valid)).toHaveLength(0);
+    expect(valid.page).toBe(2);
+    expect(valid.limit).toBe(24);
+
+    const invalid = plainToInstance(QueryAuctionDto, { page: '0', limit: '150' });
+    const errors = await validate(invalid);
+    expect(errors.map((e) => e.property)).toEqual(expect.arrayContaining(['page', 'limit']));
+  });
 });

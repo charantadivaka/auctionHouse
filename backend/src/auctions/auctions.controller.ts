@@ -29,6 +29,7 @@ import { Auction, AuctionStatus } from './auction.entity';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
+import { LimitQueryDto } from '../common/dto/pagination-query.dto';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import { AuctionsGateway } from './auctions.gateway';
@@ -72,11 +73,11 @@ export class AuctionsController {
     summary: "Get current user's auctions",
     description: 'Returns the auctions created by the currently authenticated user.',
   })
-  @ApiQuery({ name: 'limit', required: false, example: '4' })
+  @ApiQuery({ name: 'limit', required: false, example: 4 })
   @UseGuards(JwtAuthGuard)
   @Get('mine')
-  async findMine(@CurrentUser() user: User, @Query('limit') limit?: string) {
-    return this.auctionsService.findMine(user.id, limit ? parseInt(limit, 10) : 4);
+  async findMine(@CurrentUser() user: User, @Query() query: LimitQueryDto) {
+    return this.auctionsService.findMine(user.id, query.limit ?? 4);
   }
 
   @ApiOperation({ summary: 'Get a single auction by ID' })
