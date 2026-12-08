@@ -159,24 +159,44 @@ describe('AuctionsService', () => {
   // ── markAsPaid() ──────────────────────────────────────────────────────────
 
   describe('markAsPaid()', () => {
+    const setupMarkAsPaidQr = (auction: Auction | null) => {
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValue(auction),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      return qr;
+    };
+
     it('should throw BadRequestException if auction is not sold', async () => {
-      repo.findOne.mockResolvedValue(makeAuction({ status: AuctionStatus.ACTIVE }));
+      const qr = setupMarkAsPaidQr(makeAuction({ status: AuctionStatus.ACTIVE }));
       await expect(service.markAsPaid('auction-1', 'winner-1')).rejects.toThrow(
         BadRequestException,
       );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
     });
 
     it('should throw ForbiddenException if caller is not the winner', async () => {
-      repo.findOne.mockResolvedValue(
+      const qr = setupMarkAsPaidQr(
         makeAuction({ status: AuctionStatus.SOLD, winnerId: 'actual-winner' }),
       );
       await expect(service.markAsPaid('auction-1', 'wrong-user')).rejects.toThrow(
         ForbiddenException,
       );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
     });
 
     it('should throw BadRequestException if auction is already paid', async () => {
-      repo.findOne.mockResolvedValue(
+      const qr = setupMarkAsPaidQr(
         makeAuction({
           status: AuctionStatus.SOLD,
           winnerId: 'winner-1',
@@ -186,16 +206,27 @@ describe('AuctionsService', () => {
       await expect(service.markAsPaid('auction-1', 'winner-1')).rejects.toThrow(
         BadRequestException,
       );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
     });
 
-    it('should mark auction as paid for the correct winner', async () => {
+    it('should lock row, mark auction as paid, and emit persisted notification', async () => {
       const auction = makeAuction({ status: AuctionStatus.SOLD, winnerId: 'winner-1' });
-      repo.findOne.mockResolvedValue(auction);
-      repo.save.mockResolvedValue({ ...auction, paymentStatus: PaymentStatus.PAID });
+      const qr = setupMarkAsPaidQr(auction);
+      const persistedNotif = { id: 'notif-1', type: 'payment_status', isRead: false };
+      notificationsService.create.mockResolvedValueOnce(persistedNotif);
 
       const result = await service.markAsPaid('auction-1', 'winner-1');
+      expect(qr.manager.findOne).toHaveBeenCalledWith(
+        Auction,
+        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+      );
       expect(result.paymentStatus).toBe(PaymentStatus.PAID);
-      expect(repo.save).toHaveBeenCalled();
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
+      expect(notificationsGateway.sendNotificationToUser).toHaveBeenCalledWith(
+        'seller-1',
+        persistedNotif,
+      );
     });
   });
 

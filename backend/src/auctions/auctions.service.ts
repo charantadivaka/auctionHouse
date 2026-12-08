@@ -825,36 +825,54 @@ export class AuctionsService {
   }
 
   async markAsPaid(auctionId: string, userId: string): Promise<Auction> {
-    const auction = await this.findOneInternal(auctionId);
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    if (auction.status !== AuctionStatus.SOLD) {
-      throw new BadRequestException('Only sold auctions can be marked as paid');
-    }
-    if (auction.winnerId !== userId) {
-      throw new ForbiddenException('Only the auction winner can confirm payment');
-    }
-    if (auction.paymentStatus === PaymentStatus.PAID) {
-      throw new BadRequestException('This auction has already been marked as paid');
-    }
-
-    auction.paymentStatus = PaymentStatus.PAID;
-    const saved = await this.auctionsRepository.save(auction);
-
-    // Notify the seller that payment has been confirmed
+    let saved: Auction;
     try {
-      await this.notificationsService.create(
-        auction.creator.id,
-        NotificationType.PAYMENT_STATUS,
-        `The winner has confirmed payment for "${auction.title}".`,
-        auction.id,
-      );
-      this.notificationsGateway.sendNotificationToUser(auction.creator.id, {
-        type: NotificationType.PAYMENT_STATUS,
-        message: `The winner has confirmed payment for "${auction.title}".`,
-        auctionId: auction.id,
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id: auctionId },
+        lock: { mode: 'pessimistic_write' },
+        relations: ['creator', 'category'],
       });
-    } catch {
-      // notification failure must never break the payment flow
+
+      if (!auction) {
+        throw new NotFoundException(`Auction with id "${auctionId}" not found`);
+      }
+      if (auction.status !== AuctionStatus.SOLD) {
+        throw new BadRequestException('Only sold auctions can be marked as paid');
+      }
+      if (auction.winnerId !== userId) {
+        throw new ForbiddenException('Only the auction winner can confirm payment');
+      }
+      if (auction.paymentStatus === PaymentStatus.PAID) {
+        throw new BadRequestException('This auction has already been marked as paid');
+      }
+
+      auction.paymentStatus = PaymentStatus.PAID;
+      saved = await queryRunner.manager.save(Auction, auction);
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    // Notify the seller after DB commit with the persisted notification entity
+    if (saved.creator?.id) {
+      try {
+        const notif = await this.notificationsService.create(
+          saved.creator.id,
+          NotificationType.PAYMENT_STATUS,
+          `The winner has confirmed payment for "${saved.title}".`,
+          saved.id,
+        );
+        this.notificationsGateway.sendNotificationToUser(saved.creator.id, notif);
+      } catch {
+        // notification failure must never break the payment flow
+      }
     }
 
     return this.sanitizeAuction(saved, userId);
