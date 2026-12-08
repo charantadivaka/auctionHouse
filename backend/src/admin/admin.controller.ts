@@ -4,7 +4,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { UserRole } from '../users/user.entity';
-import { PaginationQueryDto } from '../common/dto/pagination-query.dto';
+import { AdminUsersQueryDto } from './dto/admin-users-query.dto';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -18,8 +18,8 @@ export class AdminController {
   }
 
   @Get('users')
-  async getAllUsers(@Query() query: PaginationQueryDto) {
-    return this.adminService.getAllUsers(query.page ?? 1, query.limit ?? 20);
+  async getAllUsers(@Query() query: AdminUsersQueryDto) {
+    return this.adminService.getAllUsers(query.page ?? 1, query.limit ?? 20, query.search);
   }
 
   @Patch('users/:id/toggle-status')

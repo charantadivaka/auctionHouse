@@ -10,6 +10,12 @@ import { NotificationQueryDto } from './dto/notification-query.dto';
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
+  @Get('unread-count')
+  async getUnreadCount(@CurrentUser() user: User) {
+    const count = await this.notificationsService.getUnreadCount(user.id);
+    return { count };
+  }
+
   @Get()
   async getMyNotifications(@CurrentUser() user: User, @Query() query: NotificationQueryDto) {
     return this.notificationsService.findByUser(

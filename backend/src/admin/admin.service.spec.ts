@@ -91,4 +91,40 @@ describe('AdminService (P1 guards)', () => {
       expect.objectContaining({ isActive: false, refreshToken: null }),
     );
   });
+
+  it('searches users by name or email with escaped LIKE wildcards and safe select', async () => {
+    usersRepo.findAndCount.mockResolvedValue([[{ id: 'u-1', name: 'Alice_1' }], 1]);
+
+    const res = await service.getAllUsers(2, 10, '  Alice_1%  ');
+
+    expect(usersRepo.findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: [
+          { name: expect.objectContaining({ value: '%Alice\\_1\\%%' }) },
+          { email: expect.objectContaining({ value: '%Alice\\_1\\%%' }) },
+        ],
+        skip: 10,
+        take: 10,
+        select: expect.objectContaining({ id: true, email: true, name: true }),
+      }),
+    );
+    expect(res).toEqual({
+      data: [{ id: 'u-1', name: 'Alice_1' }],
+      total: 1,
+      page: 2,
+      limit: 10,
+      totalPages: 1,
+    });
+  });
+
+  it('lists all users without a where filter when search is blank', async () => {
+    usersRepo.findAndCount.mockResolvedValue([[], 0]);
+
+    await service.getAllUsers(1, 20, '   ');
+
+    const callArg = usersRepo.findAndCount.mock.calls[0][0];
+    expect(callArg.where).toBeUndefined();
+    expect(callArg.skip).toBe(0);
+    expect(callArg.take).toBe(20);
+  });
 });

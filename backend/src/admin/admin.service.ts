@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, ILike } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { User, UserRole } from '../users/user.entity';
@@ -56,10 +56,17 @@ export class AdminService {
     };
   }
 
-  async getAllUsers(page: number = 1, limit: number = 20) {
+  async getAllUsers(page: number = 1, limit: number = 20, search?: string) {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    const trimmedSearch = search?.trim();
+    const escapedSearch = trimmedSearch ? trimmedSearch.replace(/[\\%_]/g, '\\$&') : '';
+    const where = escapedSearch
+      ? [{ name: ILike(`%${escapedSearch}%`) }, { email: ILike(`%${escapedSearch}%`) }]
+      : undefined;
+
     const [users, total] = await this.usersRepository.findAndCount({
+      ...(where ? { where } : {}),
       order: { createdAt: 'DESC' },
       skip: (safePage - 1) * safeLimit,
       take: safeLimit,
