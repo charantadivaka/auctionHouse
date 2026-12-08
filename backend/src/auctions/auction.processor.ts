@@ -1,18 +1,37 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
-import { Logger } from '@nestjs/common';
+import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
+import { Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { AuctionsService } from './auctions.service';
 import { AuctionsGateway } from './auctions.gateway';
 
 @Processor('auctions')
-export class AuctionProcessor extends WorkerHost {
+export class AuctionProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(AuctionProcessor.name);
 
   constructor(
     private readonly auctionsService: AuctionsService,
     private readonly auctionsGateway: AuctionsGateway,
+    @InjectQueue('auctions') private readonly auctionsQueue: Queue,
   ) {
     super();
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      await this.auctionsQueue.upsertJobScheduler(
+        'reconcile-auctions-sweeper',
+        { every: 30_000 },
+        { name: 'reconcileAuctions', data: {} },
+      );
+      await this.auctionsService.restoreScheduledJobs();
+      await this.auctionsQueue.add(
+        'reconcileAuctions',
+        {},
+        { jobId: `reconcile-startup-${Date.now()}` },
+      );
+    } catch (error: any) {
+      this.logger.warn(`Failed to initialize auction reconciliation sweeper: ${error.message}`);
+    }
   }
 
   async process(job: Job<any, any, string>): Promise<void> {
@@ -38,6 +57,18 @@ export class AuctionProcessor extends WorkerHost {
             this.auctionsGateway.server
               .to(`auction-${job.data.auctionId}`)
               .emit('auctionActivated', activated);
+          }
+        }
+      } else if (job.name === 'reconcileAuctions') {
+        const { activated, ended } = await this.auctionsService.reconcileAuctions();
+        if (this.auctionsGateway?.server) {
+          for (const auction of activated) {
+            this.auctionsGateway.server
+              .to(`auction-${auction.id}`)
+              .emit('auctionActivated', auction);
+          }
+          for (const auction of ended) {
+            this.auctionsGateway.server.to(`auction-${auction.id}`).emit('auctionEnded', auction);
           }
         }
       }

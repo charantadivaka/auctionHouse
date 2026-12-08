@@ -8,7 +8,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, Brackets } from 'typeorm';
+import { Repository, DataSource, Brackets, LessThanOrEqual, MoreThan, In } from 'typeorm';
 import type { Redis } from 'ioredis';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { Bid } from '../bids/bid.entity';
@@ -949,5 +949,108 @@ export class AuctionsService {
     }
 
     return this.sanitizeAuction(saved, userId);
+  }
+
+  /**
+   * Reconciles overdue PENDING activations and overdue TIMED expirations
+   * missed due to Redis restarts, worker downtime, or exhausted job retries.
+   */
+  async reconcileAuctions(): Promise<{ activated: Auction[]; ended: Auction[] }> {
+    const now = new Date();
+    const activated: Auction[] = [];
+    const ended: Auction[] = [];
+
+    const duePending = await this.auctionsRepository.find({
+      where: {
+        status: AuctionStatus.PENDING,
+        startTime: LessThanOrEqual(now),
+      },
+      take: 100,
+    });
+
+    for (const pending of duePending) {
+      try {
+        const didActivate = await this.activateAuction(pending.id);
+        if (didActivate) {
+          const publicAuction = await this.findOnePublic(pending.id).catch(() => null);
+          if (publicAuction) activated.push(publicAuction);
+        }
+      } catch (err: any) {
+        new Logger(AuctionsService.name).warn(
+          `Reconcile activateAuction failed for ${pending.id}: ${err.message}`,
+        );
+      }
+    }
+
+    const dueEnd = await this.auctionsRepository.find({
+      where: {
+        auctionType: AuctionType.TIMED,
+        status: In([AuctionStatus.ACTIVE, AuctionStatus.PENDING]),
+        endTime: LessThanOrEqual(now),
+      },
+      take: 100,
+    });
+
+    for (const overdue of dueEnd) {
+      try {
+        const endedAuction = await this.endAuction(overdue.id);
+        if (endedAuction) ended.push(endedAuction);
+      } catch (err: any) {
+        new Logger(AuctionsService.name).warn(
+          `Reconcile endAuction failed for ${overdue.id}: ${err.message}`,
+        );
+      }
+    }
+
+    return { activated, ended };
+  }
+
+  /**
+   * Re-ensures BullMQ delayed jobs exist for future PENDING and ACTIVE timed auctions
+   * (e.g. after Redis restart without AOF). BullMQ deduplicates by jobId.
+   */
+  async restoreScheduledJobs(): Promise<void> {
+    const now = new Date();
+    const futurePending = await this.auctionsRepository.find({
+      where: {
+        status: AuctionStatus.PENDING,
+        startTime: MoreThan(now),
+      },
+      select: ['id', 'startTime'],
+      take: 500,
+    });
+
+    for (const pending of futurePending) {
+      const delay = Math.max(0, new Date(pending.startTime).getTime() - Date.now());
+      await this.auctionsQueue
+        .add(
+          'activateAuction',
+          { auctionId: pending.id },
+          { delay, jobId: `activate-auction-${pending.id}` },
+        )
+        .catch(() => null);
+    }
+
+    const futureEnd = await this.auctionsRepository.find({
+      where: {
+        auctionType: AuctionType.TIMED,
+        status: In([AuctionStatus.ACTIVE, AuctionStatus.PENDING]),
+        endTime: MoreThan(now),
+      },
+      select: ['id', 'endTime'],
+      take: 500,
+    });
+
+    for (const active of futureEnd) {
+      const endMs = new Date(active.endTime).getTime();
+      const delay = Math.max(0, endMs - Date.now());
+      await this.auctionsQueue
+        .add(
+          'endAuction',
+          { auctionId: active.id },
+          { delay, jobId: `auction-${active.id}-${endMs}` },
+        )
+        .catch(() => null);
+    }
   }
 }

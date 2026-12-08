@@ -50,6 +50,7 @@ describe('AuctionsService', () => {
   let service: AuctionsService;
 
   const repo = {
+    find: jest.fn(),
     findOne: jest.fn(),
     findOneBy: jest.fn(),
     findAndCount: jest.fn(),
@@ -715,6 +716,30 @@ describe('AuctionsService', () => {
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledTimes(2);
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/a.jpg');
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/b.jpg');
+    });
+  });
+
+  describe('reconcileAuctions()', () => {
+    it('activates overdue PENDING auctions and closes overdue TIMED auctions', async () => {
+      const overduePending = makeAuction({ id: 'p-1', status: AuctionStatus.PENDING });
+      const overdueActive = makeAuction({ id: 'a-1', status: AuctionStatus.ACTIVE });
+      repo.find.mockResolvedValueOnce([overduePending]).mockResolvedValueOnce([overdueActive]);
+
+      const activateSpy = jest.spyOn(service, 'activateAuction').mockResolvedValueOnce(true);
+      const findPublicSpy = jest
+        .spyOn(service, 'findOnePublic')
+        .mockResolvedValueOnce({ ...overduePending, status: AuctionStatus.ACTIVE } as any);
+      const endSpy = jest
+        .spyOn(service, 'endAuction')
+        .mockResolvedValueOnce({ ...overdueActive, status: AuctionStatus.CANCELLED } as any);
+
+      const result = await service.reconcileAuctions();
+
+      expect(activateSpy).toHaveBeenCalledWith('p-1');
+      expect(findPublicSpy).toHaveBeenCalledWith('p-1');
+      expect(endSpy).toHaveBeenCalledWith('a-1');
+      expect(result.activated).toHaveLength(1);
+      expect(result.ended).toHaveLength(1);
     });
   });
 });
