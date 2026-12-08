@@ -18,41 +18,60 @@ class SocketManager {
     return SocketManager.instance;
   }
 
+  private getAuthHeader(): string {
+    const token = Cookies.get('token');
+    return token ? `Bearer ${token}` : '';
+  }
+
+  private createSocket(namespace: string = ''): Socket {
+    return io(`${SOCKET_URL}${namespace}`, {
+      auth: (cb) => {
+        cb({ token: this.getAuthHeader() });
+      },
+      extraHeaders: {
+        Authorization: this.getAuthHeader(),
+      },
+      withCredentials: true,
+    });
+  }
+
+  private reconnectSocket(socket: Socket | null) {
+    if (!socket) return;
+    const authHeader = this.getAuthHeader();
+
+    if (typeof socket.auth === 'object' && socket.auth !== null) {
+      socket.auth = { ...socket.auth, token: authHeader };
+    }
+    if (socket.io?.opts) {
+      socket.io.opts.extraHeaders = {
+        ...(socket.io.opts.extraHeaders || {}),
+        Authorization: authHeader,
+      };
+    }
+
+    if (socket.connected || socket.active) {
+      socket.disconnect();
+    }
+    socket.connect();
+  }
+
   public getAuctionsSocket(): Socket {
     if (!this.auctionsSocket) {
-      const token = Cookies.get('token');
-      this.auctionsSocket = io(SOCKET_URL, {
-        auth: { token: token ? `Bearer ${token}` : '' },
-        extraHeaders: {
-          Authorization: token ? `Bearer ${token}` : '',
-        },
-      });
+      this.auctionsSocket = this.createSocket('');
     }
     return this.auctionsSocket;
   }
 
   public getNotificationsSocket(): Socket {
     if (!this.notificationsSocket) {
-      const token = Cookies.get('token');
-      this.notificationsSocket = io(`${SOCKET_URL}/notifications`, {
-        auth: { token: token ? `Bearer ${token}` : '' },
-        extraHeaders: {
-          Authorization: token ? `Bearer ${token}` : '',
-        },
-      });
+      this.notificationsSocket = this.createSocket('/notifications');
     }
     return this.notificationsSocket;
   }
 
   public getChatSocket(): Socket {
     if (!this.chatSocket) {
-      const token = Cookies.get('token');
-      this.chatSocket = io(`${SOCKET_URL}/chat`, {
-        auth: { token: token ? `Bearer ${token}` : '' },
-        extraHeaders: {
-          Authorization: token ? `Bearer ${token}` : '',
-        },
-      });
+      this.chatSocket = this.createSocket('/chat');
     }
     return this.chatSocket;
   }
@@ -73,10 +92,10 @@ class SocketManager {
   }
 
   public reconnectAll() {
-    this.disconnectAll();
-    this.getAuctionsSocket();
-    this.getNotificationsSocket();
-    this.getChatSocket();
+    // Reconnect active sockets in-place so existing event listeners remain attached
+    this.reconnectSocket(this.auctionsSocket);
+    this.reconnectSocket(this.notificationsSocket);
+    this.reconnectSocket(this.chatSocket);
   }
 }
 

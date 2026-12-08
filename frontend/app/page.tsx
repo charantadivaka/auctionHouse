@@ -201,7 +201,11 @@ function HomeContent() {
 
     const socket = socketManager.getAuctionsSocket();
     const auctionIds = visibleAuctionIds.split(',').filter(Boolean);
-    auctionIds.forEach(id => socket.emit('joinAuction', id));
+    const joinVisibleRooms = () => {
+      auctionIds.forEach(id => socket.emit('joinAuction', id));
+    };
+    joinVisibleRooms();
+    socket.on('connect', joinVisibleRooms);
 
     const handleBidPlaced = (updatedAuction: any) => {
       setAuctions((prev) => {
@@ -239,6 +243,7 @@ function HomeContent() {
     socket.on('auctionActivated', handleAuctionActivated);
 
     return () => {
+      socket.off('connect', joinVisibleRooms);
       auctionIds.forEach(id => socket.emit('leaveAuction', id));
       socket.off('bidPlaced', handleBidPlaced);
       socket.off('auctionEnded', handleAuctionEnded);
