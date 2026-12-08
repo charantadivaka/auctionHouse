@@ -134,10 +134,15 @@ export class AuthService {
 
     const savedUser = await this.usersRepository.save(user);
 
-    // Send verification email
+    // Send verification email; clean up unverified user if delivery fails so user can retry
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
     const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(email)}`;
-    await this.mailService.sendVerificationEmail(email, verifyLink);
+    try {
+      await this.mailService.sendVerificationEmail(email, verifyLink);
+    } catch (err) {
+      await this.usersRepository.delete({ id: savedUser.id }).catch(() => null);
+      throw err;
+    }
 
     // Don't return tokens yet — user must verify first
     return {
@@ -224,7 +229,12 @@ export class AuthService {
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
     const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(normalizedEmail)}`;
-    await this.mailService.sendVerificationEmail(normalizedEmail, verifyLink);
+    try {
+      await this.mailService.sendVerificationEmail(normalizedEmail, verifyLink);
+    } catch (err) {
+      await this.redis.del(cooldownKey).catch(() => null);
+      throw err;
+    }
 
     return {
       message: 'If your account exists and is unverified, a verification link has been sent.',
@@ -269,7 +279,12 @@ export class AuthService {
     await this.redis.set(attemptsKey, '0', 'EX', 300);
     await this.redis.set(cooldownKey, '1', 'EX', 60);
 
-    await this.mailService.sendOtp(normalizedEmail, otp);
+    try {
+      await this.mailService.sendOtp(normalizedEmail, otp);
+    } catch (err) {
+      await this.redis.del(otpKey, attemptsKey, cooldownKey).catch(() => null);
+      throw err;
+    }
 
     const challengeToken = this.jwtService.sign(
       { sub: user.id, email: normalizedEmail, type: 'otp_challenge' },
@@ -371,7 +386,12 @@ export class AuthService {
     await this.redis.set(attemptsKey, '0', 'EX', 300);
     await this.redis.set(cooldownKey, '1', 'EX', 60);
 
-    await this.mailService.sendOtp(normalizedEmail, otp);
+    try {
+      await this.mailService.sendOtp(normalizedEmail, otp);
+    } catch (err) {
+      await this.redis.del(otpKey, attemptsKey, cooldownKey).catch(() => null);
+      throw err;
+    }
 
     return {
       message: 'A new 6-digit verification code has been sent to your email.',

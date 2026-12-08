@@ -227,6 +227,21 @@ describe('AuthService', () => {
       expect(result.message).toContain('verification code');
       expect(repo.findOneBy).toHaveBeenCalledWith({ email: 'test@example.com' });
     });
+
+    it('should clean up OTP Redis keys if sendOtp fails', async () => {
+      const user = makeUser();
+      repo.findOneBy.mockResolvedValue(user);
+      mailService.sendOtp.mockRejectedValueOnce(new Error('SMTP down'));
+
+      await expect(
+        service.login({ email: 'test@example.com', password: 'Password1!' }),
+      ).rejects.toThrow('SMTP down');
+      expect(redisClient.del).toHaveBeenCalledWith(
+        'otp:test@example.com',
+        'otp_attempts:test@example.com',
+        'otp_cooldown:test@example.com',
+      );
+    });
   });
 
   // ── forgotPassword() ──────────────────────────────────────────────────────

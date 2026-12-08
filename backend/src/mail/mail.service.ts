@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
 
@@ -29,7 +29,10 @@ export class MailService {
     }
   }
 
-  private async send(options: nodemailer.SendMailOptions): Promise<void> {
+  private async send(
+    options: nodemailer.SendMailOptions,
+    throwOnError: boolean = false,
+  ): Promise<void> {
     const from =
       this.configService.get<string>('SMTP_FROM') || 'AuctionHouse <noreply@auctionhouse.dev>';
 
@@ -48,22 +51,27 @@ export class MailService {
       await this.transporter.sendMail({ from, ...options });
     } catch (err: any) {
       this.logger.error(`Failed to send email to ${options.to}: ${err.message}`);
-      // Don't crash the caller — log and continue
+      if (throwOnError) {
+        throw new ServiceUnavailableException(
+          'Email delivery is temporarily unavailable. Please try again shortly.',
+        );
+      }
     }
   }
 
   // ─── Public methods ───────────────────────────────────────────────────────
 
   async sendPasswordReset(email: string, resetLink: string): Promise<void> {
-    await this.send({
-      to: email,
-      subject: 'AuctionHouse — Reset your password',
-      text:
-        `You requested a password reset.\n\n` +
-        `Click the link below to reset your password (expires in 1 hour):\n\n` +
-        `${resetLink}\n\n` +
-        `If you did not request this, you can safely ignore this email.`,
-      html: `
+    await this.send(
+      {
+        to: email,
+        subject: 'AuctionHouse — Reset your password',
+        text:
+          `You requested a password reset.\n\n` +
+          `Click the link below to reset your password (expires in 1 hour):\n\n` +
+          `${resetLink}\n\n` +
+          `If you did not request this, you can safely ignore this email.`,
+        html: `
         <div style="font-family:sans-serif;max-width:480px;margin:auto;">
           <h2 style="color:#4f46e5;">Reset your password</h2>
           <p>You requested a password reset for your AuctionHouse account.</p>
@@ -83,17 +91,20 @@ export class MailService {
           </p>
         </div>
       `,
-    });
+      },
+      true,
+    );
   }
 
   async sendOtp(email: string, otp: string): Promise<void> {
-    await this.send({
-      to: email,
-      subject: 'AuctionHouse — Your Login Code',
-      text:
-        `Your one-time login code is: ${otp}\n\n` +
-        `This code expires in 5 minutes. Do not share it with anyone.`,
-      html: `
+    await this.send(
+      {
+        to: email,
+        subject: 'AuctionHouse — Your Login Code',
+        text:
+          `Your one-time login code is: ${otp}\n\n` +
+          `This code expires in 5 minutes. Do not share it with anyone.`,
+        html: `
         <div style="font-family:sans-serif;max-width:480px;margin:auto;">
           <h2 style="color:#4f46e5;">Your Login Code 🔐</h2>
           <p>Use the code below to complete your sign-in to AuctionHouse.</p>
@@ -110,19 +121,22 @@ export class MailService {
           <p style="color:#9ca3af;font-size:12px;">AuctionHouse Security Team</p>
         </div>
       `,
-    });
+      },
+      true,
+    );
   }
 
   async sendVerificationEmail(email: string, verifyLink: string): Promise<void> {
-    await this.send({
-      to: email,
-      subject: 'AuctionHouse — Verify your email address',
-      text:
-        `Welcome to AuctionHouse!\n\n` +
-        `Please verify your email address by visiting:\n\n` +
-        `${verifyLink}\n\n` +
-        `This link expires in 24 hours.`,
-      html: `
+    await this.send(
+      {
+        to: email,
+        subject: 'AuctionHouse — Verify your email address',
+        text:
+          `Welcome to AuctionHouse!\n\n` +
+          `Please verify your email address by visiting:\n\n` +
+          `${verifyLink}\n\n` +
+          `This link expires in 24 hours.`,
+        html: `
         <div style="font-family:sans-serif;max-width:480px;margin:auto;">
           <h2 style="color:#4f46e5;">Welcome to AuctionHouse 🏛️</h2>
           <p>Thanks for signing up! Please verify your email address to activate your account.</p>
@@ -141,6 +155,8 @@ export class MailService {
           </p>
         </div>
       `,
-    });
+      },
+      true,
+    );
   }
 }
