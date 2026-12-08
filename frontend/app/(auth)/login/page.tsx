@@ -1,36 +1,77 @@
 "use client";
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, Suspense } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, Gavel, ShieldCheck, ArrowLeft, RefreshCw } from 'lucide-react';
 
 // ─── Step 1: Credentials Form ───────────────────────────────────────────────
 function CredentialsStep({
   onSuccess,
+  initialError = '',
 }: {
   onSuccess: (email: string, challengeToken: string, rememberMe: boolean) => void;
+  initialError?: string;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [verifyMessage, setVerifyMessage] = useState('');
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+
+  useEffect(() => {
+    if (initialError) {
+      setError(initialError);
+    }
+  }, [initialError]);
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const timer = setInterval(() => setVerifyCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [verifyCooldown]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setVerifyMessage('');
+    setNeedsVerification(false);
     setLoading(true);
     try {
       const res = await api.post('/auth/login', { email, password });
       onSuccess(email, res.data?.challengeToken || '', rememberMe);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to login. Please check your credentials.');
+      const msg = err.response?.data?.message;
+      const text = Array.isArray(msg) ? msg[0] : msg || 'Failed to login. Please check your credentials.';
+      setError(text);
+      if (typeof text === 'string' && text.toLowerCase().includes('verify your email')) {
+        setNeedsVerification(true);
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!email || resendingVerify || verifyCooldown > 0) return;
+    setResendingVerify(true);
+    setVerifyMessage('');
+    try {
+      const res = await api.post('/auth/resend-verification', { email });
+      setVerifyMessage(res.data?.message || 'Verification link sent. Please check your inbox.');
+      setVerifyCooldown(60);
+    } catch (err: any) {
+      const msg = err.response?.data?.message;
+      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to resend verification email.');
+    } finally {
+      setResendingVerify(false);
     }
   };
 
@@ -47,9 +88,31 @@ function CredentialsStep({
       </div>
 
       {error && (
-        <div className="mb-6 flex items-start gap-3 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm animate-fade-in">
-          <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-          {error}
+        <div className="mb-6 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm animate-fade-in space-y-2">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <span>{error}</span>
+          </div>
+          {needsVerification && (
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={resendingVerify || verifyCooldown > 0}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-800 underline disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${resendingVerify ? 'animate-spin' : ''}`} />
+              {verifyCooldown > 0
+                ? `Resend verification email (${verifyCooldown}s)`
+                : resendingVerify
+                  ? 'Sending verification email...'
+                  : 'Resend verification email'}
+            </button>
+          )}
+        </div>
+      )}
+      {verifyMessage && (
+        <div className="mb-6 bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-xl text-sm animate-fade-in">
+          {verifyMessage}
         </div>
       )}
 
@@ -168,11 +231,13 @@ function OtpStep({
   email,
   challengeToken,
   rememberMe,
+  redirectTo,
   onBack,
 }: {
   email: string;
   challengeToken: string;
   rememberMe: boolean;
+  redirectTo: string;
   onBack: () => void;
 }) {
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(''));
@@ -234,7 +299,7 @@ function OtpStep({
     try {
       const res = await api.post('/auth/verify-otp', { email, otp, challengeToken });
       login(res.data.token, res.data.user, rememberMe);
-      router.push('/dashboard');
+      router.push(redirectTo);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Invalid code. Please try again.');
       setDigits(Array(OTP_LENGTH).fill(''));
@@ -354,11 +419,23 @@ function OtpStep({
 }
 
 // ─── Page Shell ──────────────────────────────────────────────────────────────
-export default function Login() {
+function LoginContent() {
+  const searchParams = useSearchParams();
   const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [otpEmail, setOtpEmail] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
+
+  const rawRedirect = searchParams.get('redirect') || '';
+  const safeRedirect =
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/dashboard';
+  const oauthErrorParam = searchParams.get('error');
+  const initialError =
+    oauthErrorParam === 'FailedToFetchProfile'
+      ? 'Could not load your profile after Google sign in. Please try again.'
+      : oauthErrorParam === 'OAuthFailed'
+        ? 'Google sign in failed. Please try again.'
+        : '';
 
   const handleCredentialsSuccess = (email: string, token: string, remember: boolean) => {
     setOtpEmail(email);
@@ -428,12 +505,13 @@ export default function Login() {
           </Link>
 
           {step === 'credentials' ? (
-            <CredentialsStep onSuccess={handleCredentialsSuccess} />
+            <CredentialsStep onSuccess={handleCredentialsSuccess} initialError={initialError} />
           ) : (
             <OtpStep
               email={otpEmail}
               challengeToken={challengeToken}
               rememberMe={rememberMe}
+              redirectTo={safeRedirect}
               onBack={() => setStep('credentials')}
             />
           )}
@@ -446,5 +524,13 @@ export default function Login() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function Login() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-gray-50 flex items-center justify-center"><div className="w-10 h-10 rounded-full border-4 border-indigo-600 border-t-transparent animate-spin" /></div>}>
+      <LoginContent />
+    </Suspense>
   );
 }

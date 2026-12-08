@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
-import { Eye, EyeOff, Mail, Lock, User, AlertCircle, Gavel, CheckCircle, Send } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, User, AlertCircle, Gavel, CheckCircle, Send, RefreshCw } from 'lucide-react';
 
 const passwordStrength = (pw: string) => {
   let strength = 0;
@@ -23,6 +23,33 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendMessage, setResendMessage] = useState('');
+  const [resendError, setResendError] = useState('');
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  const handleResendVerification = async () => {
+    if (!registeredEmail || resending || resendCooldown > 0) return;
+    setResending(true);
+    setResendError('');
+    setResendMessage('');
+    try {
+      const res = await api.post('/auth/resend-verification', { email: registeredEmail });
+      setResendMessage(res.data?.message || 'Verification email sent. Please check your inbox.');
+      setResendCooldown(60);
+    } catch (err: any) {
+      const msg = err.response?.data?.message;
+      setResendError(Array.isArray(msg) ? msg[0] : msg || 'Failed to resend verification email.');
+    } finally {
+      setResending(false);
+    }
+  };
 
   const strength = passwordStrength(password);
   const strengthColors = ['bg-red-400', 'bg-orange-400', 'bg-yellow-400', 'bg-green-400'];
@@ -112,24 +139,51 @@ export default function Register() {
                 We&apos;ve sent a verification link to
               </p>
               <p className="font-semibold text-indigo-600 mb-6 break-all">{registeredEmail}</p>
-              <p className="text-sm text-gray-500 mb-8">
+              <p className="text-sm text-gray-500 mb-6">
                 Click the link in the email to activate your account. The link expires in 24 hours.
               </p>
-              <Link
-                href="/login"
-                className="btn-primary inline-flex items-center gap-2 px-6 py-3"
-              >
-                Go to Login
-              </Link>
-              <p className="mt-6 text-xs text-gray-400">
-                Didn&apos;t receive it? Check your spam folder or{' '}
-                <button
-                  className="text-indigo-600 underline"
-                  onClick={() => setRegistered(false)}
+
+              {resendMessage && (
+                <div className="mb-4 bg-green-50 border border-green-200 text-green-700 px-4 py-2.5 rounded-xl text-sm">
+                  {resendMessage}
+                </div>
+              )}
+              {resendError && (
+                <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 rounded-xl text-sm">
+                  {resendError}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                <Link
+                  href="/login"
+                  className="btn-primary inline-flex items-center justify-center gap-2 px-6 py-3 w-full sm:w-auto"
                 >
-                  try again
+                  Go to Login
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={resending || resendCooldown > 0}
+                  className="btn-secondary inline-flex items-center justify-center gap-2 px-5 py-3 w-full sm:w-auto disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${resending ? 'animate-spin' : ''}`} />
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : resending ? 'Sending...' : 'Resend link'}
                 </button>
-                .
+              </div>
+              <p className="mt-6 text-xs text-gray-400">
+                Entered the wrong email?{' '}
+                <button
+                  type="button"
+                  className="text-indigo-600 underline"
+                  onClick={() => {
+                    setRegistered(false);
+                    setResendMessage('');
+                    setResendError('');
+                  }}
+                >
+                  Use another email
+                </button>
               </p>
             </div>
           ) : (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -19,6 +19,16 @@ function ResetPasswordContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,7 +41,7 @@ function ResetPasswordContent() {
     try {
       await api.post('/auth/reset-password', { email, token, newPassword });
       setSuccess(true);
-      setTimeout(() => router.push('/login'), 3000);
+      redirectTimerRef.current = setTimeout(() => router.push('/login'), 3000);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Reset failed. The link may have expired.');
     } finally {
