@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
 import Link from 'next/link';
-import { Star, MapPin, Calendar, Users, UserPlus, UserMinus, Edit2, ArrowRight, Package, Clock, Tag } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Star, MapPin, Calendar, Users, UserPlus, UserMinus, Edit2, Package, Tag, AlertTriangle, RefreshCw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import Image from 'next/image';
 import { getImageUrl } from '@/lib/media';
@@ -31,6 +32,7 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,10 +40,11 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
     setError('');
     try {
       const res = await api.patch('/users/me', form);
-      onSaved(res.data);
+      await onSaved(res.data);
       onClose();
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to update profile');
+      const msg = err.response?.data?.message;
+      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to update profile');
     } finally {
       setLoading(false);
     }
@@ -67,8 +70,23 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Avatar URL</label>
-            <input value={form.avatarUrl} onChange={e => setForm(f => ({...f, avatarUrl: e.target.value}))} className="input-field" placeholder="https://..." />
-            {form.avatarUrl && <img src={form.avatarUrl} alt="Preview" className="w-12 h-12 rounded-full mt-2 object-cover" onError={e => { (e.target as any).style.display='none'; }} />}
+            <input
+              value={form.avatarUrl}
+              onChange={e => {
+                setPreviewFailed(false);
+                setForm(f => ({...f, avatarUrl: e.target.value}));
+              }}
+              className="input-field"
+              placeholder="https://..."
+            />
+            {form.avatarUrl && !previewFailed && (
+              <img
+                src={getImageUrl(form.avatarUrl)}
+                alt="Preview"
+                className="w-12 h-12 rounded-full mt-2 object-cover"
+                onError={() => setPreviewFailed(true)}
+              />
+            )}
           </div>
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={onClose} className="btn-secondary flex-1">Cancel</button>
@@ -87,44 +105,90 @@ type Tab = 'reviews' | 'auctions';
 export default function Profile() {
   const params = useParams();
   const id = params.id as string;
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, refreshUser } = useAuth();
 
   const [profile, setProfile] = useState<any>(null);
   const [ratings, setRatings] = useState<any[]>([]);
+  const [ratingsPage, setRatingsPage] = useState(1);
+  const [ratingsTotal, setRatingsTotal] = useState(0);
   const [auctions, setAuctions] = useState<any[]>([]);
+  const [auctionsPage, setAuctionsPage] = useState(1);
+  const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<'not_found' | 'network' | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>('auctions');
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
+  const [loadingMoreAuctions, setLoadingMoreAuctions] = useState(false);
+  const [loadingMoreRatings, setLoadingMoreRatings] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
 
   const isOwnProfile = currentUser?.id === id;
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const [profileRes, ratingsRes, auctionsRes] = await Promise.all([
-          api.get(`/users/${id}`),
-          api.get(`/ratings/seller/${id}`),
-          api.get(`/users/${id}/auctions?limit=8`),
-        ]);
-        setProfile(profileRes.data);
-        setRatings(ratingsRes.data.data || []);
-        setAuctions(auctionsRes.data.data || []);
+  const fetchProfile = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setFetchError(null);
+    try {
+      const [profileRes, ratingsRes, auctionsRes] = await Promise.all([
+        api.get(`/users/${id}`),
+        api.get(`/ratings/seller/${id}?page=1&limit=10`),
+        api.get(`/users/${id}/auctions?page=1&limit=9`),
+      ]);
+      setProfile(profileRes.data);
+      setRatings(ratingsRes.data.data || []);
+      setRatingsTotal(ratingsRes.data.total ?? (ratingsRes.data.data?.length || 0));
+      setRatingsPage(1);
+      setAuctions(auctionsRes.data.data || []);
+      setAuctionsTotal(auctionsRes.data.total ?? (auctionsRes.data.data?.length || 0));
+      setAuctionsPage(1);
 
-        if (currentUser && !isOwnProfile) {
-          const followRes = await api.get(`/users/${id}/is-following`).catch(() => ({ data: { isFollowing: false } }));
-          setIsFollowing(followRes.data.isFollowing);
-        }
-      } catch (err) {
-        console.error('Failed to load profile', err);
-      } finally {
-        setLoading(false);
+      if (currentUser && currentUser.id !== id) {
+        const followRes = await api.get(`/users/${id}/is-following`).catch(() => ({ data: { isFollowing: false } }));
+        setIsFollowing(followRes.data.isFollowing);
       }
-    };
+    } catch (err: any) {
+      console.error('Failed to load profile', err);
+      const status = err?.response?.status;
+      setFetchError(status === 404 || status === 400 ? 'not_found' : 'network');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, currentUser]);
 
-    if (id) fetchProfile();
-  }, [id, currentUser, isOwnProfile]);
+  useEffect(() => {
+    fetchProfile();
+  }, [fetchProfile]);
+
+  const handleLoadMoreAuctions = async () => {
+    if (loadingMoreAuctions) return;
+    setLoadingMoreAuctions(true);
+    try {
+      const nextPage = auctionsPage + 1;
+      const res = await api.get(`/users/${id}/auctions?page=${nextPage}&limit=9`);
+      setAuctions(prev => [...prev, ...(res.data.data || [])]);
+      setAuctionsPage(nextPage);
+    } catch {
+      toast.error('Failed to load more auctions');
+    } finally {
+      setLoadingMoreAuctions(false);
+    }
+  };
+
+  const handleLoadMoreRatings = async () => {
+    if (loadingMoreRatings) return;
+    setLoadingMoreRatings(true);
+    try {
+      const nextPage = ratingsPage + 1;
+      const res = await api.get(`/ratings/seller/${id}?page=${nextPage}&limit=10`);
+      setRatings(prev => [...prev, ...(res.data.data || [])]);
+      setRatingsPage(nextPage);
+    } catch {
+      toast.error('Failed to load more reviews');
+    } finally {
+      setLoadingMoreRatings(false);
+    }
+  };
 
   const handleFollow = async () => {
     if (!currentUser) return;
@@ -139,8 +203,8 @@ export default function Profile() {
         setIsFollowing(true);
         setProfile((p: any) => ({ ...p, followersCount: p.followersCount + 1 }));
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Failed to update follow status');
     } finally {
       setFollowLoading(false);
     }
@@ -158,20 +222,36 @@ export default function Profile() {
   }
 
   if (!profile) {
+    const isNetworkError = fetchError === 'network';
     return (
       <div className="min-h-screen bg-gray-50">
         <Navbar />
-        <div className="flex flex-col justify-center items-center h-96 gap-4">
-          <h2 className="text-2xl font-bold text-gray-900">User not found</h2>
-          <Link href="/" className="btn-secondary">Go Home</Link>
+        <div className="flex flex-col justify-center items-center h-96 gap-4 px-4 text-center">
+          {isNetworkError && <AlertTriangle className="w-12 h-12 text-amber-500" />}
+          <h2 className="text-2xl font-bold text-gray-900">
+            {isNetworkError ? 'Unable to load profile' : 'User not found'}
+          </h2>
+          <p className="text-sm text-gray-500">
+            {isNetworkError
+              ? 'A server or network error occurred. Please try again.'
+              : 'This user account may not exist.'}
+          </p>
+          <div className="flex gap-3">
+            {isNetworkError && (
+              <button onClick={fetchProfile} className="btn-primary flex items-center gap-2">
+                <RefreshCw className="w-4 h-4" /> Retry
+              </button>
+            )}
+            <Link href="/" className="btn-secondary">Go Home</Link>
+          </div>
         </div>
       </div>
     );
   }
 
   const tabs: { id: Tab; label: string; count: number }[] = [
-    { id: 'auctions', label: 'Auctions', count: auctions.length },
-    { id: 'reviews', label: 'Reviews', count: ratings.length },
+    { id: 'auctions', label: 'Auctions', count: auctionsTotal },
+    { id: 'reviews', label: 'Reviews', count: ratingsTotal },
   ];
 
   return (
@@ -181,7 +261,11 @@ export default function Profile() {
         <EditProfileModal
           profile={profile}
           onClose={() => setShowEditModal(false)}
-          onSaved={(updated) => setProfile((p: any) => ({ ...p, ...updated }))}
+          onSaved={async (updated) => {
+            setProfile((p: any) => ({ ...p, ...updated }));
+            await refreshUser();
+            toast.success('Profile updated');
+          }}
         />
       )}
 
@@ -199,7 +283,7 @@ export default function Profile() {
             <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
               <div className="flex flex-col sm:flex-row sm:items-end gap-4">
                 <img
-                  src={profile.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&size=128&background=6366f1&color=fff`}
+                  src={getImageUrl(profile.avatarUrl) || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&size=128&background=6366f1&color=fff`}
                   alt={profile.name}
                   className="w-24 h-24 rounded-2xl border-4 border-white shadow-lg object-cover bg-white flex-shrink-0 -mt-0"
                 />
@@ -255,9 +339,9 @@ export default function Profile() {
             {/* Stat mini cards */}
             <div className="grid grid-cols-3 gap-3">
               {[
-                { label: 'Auctions', value: profile.totalSales || auctions.length },
+                { label: 'Auctions', value: auctionsTotal },
                 { label: 'Rating', value: profile.sellerRating > 0 ? `${Number(profile.sellerRating).toFixed(1)}★` : 'N/A' },
-                { label: 'Reviews', value: profile.totalRatingsCount || 0 },
+                { label: 'Reviews', value: profile.totalRatingsCount || ratingsTotal },
               ].map(s => (
                 <div key={s.label} className="bg-gray-50 rounded-xl p-3 text-center border border-gray-100">
                   <p className="text-xl font-bold text-gray-900">{s.value}</p>
@@ -292,27 +376,40 @@ export default function Profile() {
                 <p className="text-gray-500">No auctions listed yet.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {auctions.map(auction => (
-                  <Link key={auction.id} href={`/auctions/${auction.id}`} className="card group hover:shadow-lg hover:-translate-y-0.5 transition-all overflow-hidden flex flex-col">
-                    <div className="relative aspect-[16/9] bg-gray-100 overflow-hidden">
-                      {auction.images?.length > 0 ? (
-                        <Image src={getImageUrl(auction.images[0])} alt={auction.title} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-cover group-hover:scale-105 transition-transform duration-500" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center"><Tag className="w-8 h-8 text-gray-300" /></div>
-                      )}
-                    </div>
-                    <div className="p-4 flex-1 flex flex-col">
-                      <h3 className="font-semibold text-gray-900 mb-1 line-clamp-1 group-hover:text-indigo-600 transition-colors">{auction.title}</h3>
-                      <div className="flex items-center gap-2 mt-auto pt-3 border-t border-gray-100">
-                        <span className={`badge ${auction.status === 'active' ? 'badge-success' : auction.status === 'sold' ? 'badge-primary' : 'badge-gray'}`}>
-                          {auction.status}
-                        </span>
-                        <span className="text-sm font-bold text-gray-900 ml-auto">${Number(auction.currentPrice).toFixed(2)}</span>
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  {auctions.map(auction => (
+                    <Link key={auction.id} href={`/auctions/${auction.id}`} className="card group hover:shadow-lg hover:-translate-y-0.5 transition-all overflow-hidden flex flex-col">
+                      <div className="relative aspect-[16/9] bg-gray-100 overflow-hidden">
+                        {auction.images?.length > 0 ? (
+                          <Image src={getImageUrl(auction.images[0])} alt={auction.title} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-cover group-hover:scale-105 transition-transform duration-500" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center"><Tag className="w-8 h-8 text-gray-300" /></div>
+                        )}
                       </div>
-                    </div>
-                  </Link>
-                ))}
+                      <div className="p-4 flex-1 flex flex-col">
+                        <h3 className="font-semibold text-gray-900 mb-1 line-clamp-1 group-hover:text-indigo-600 transition-colors">{auction.title}</h3>
+                        <div className="flex items-center gap-2 mt-auto pt-3 border-t border-gray-100">
+                          <span className={`badge ${auction.status === 'active' ? 'badge-success' : auction.status === 'sold' ? 'badge-primary' : 'badge-gray'}`}>
+                            {auction.status}
+                          </span>
+                          <span className="text-sm font-bold text-gray-900 ml-auto">${Number(auction.currentPrice).toFixed(2)}</span>
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+                {auctions.length < auctionsTotal && (
+                  <div className="text-center">
+                    <button
+                      onClick={handleLoadMoreAuctions}
+                      disabled={loadingMoreAuctions}
+                      className="btn-secondary text-sm px-6 py-2 disabled:opacity-50"
+                    >
+                      {loadingMoreAuctions ? 'Loading...' : 'Load More Auctions'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -326,29 +423,42 @@ export default function Profile() {
                 <p className="text-gray-500">No reviews yet.</p>
               </div>
             ) : (
-              <ul className="divide-y divide-gray-100">
-                {ratings.map(r => (
-                  <li key={r.id} className="p-6 animate-fade-in">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={r.reviewer?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(r.reviewer?.name || 'U')}&background=6366f1&color=fff`}
-                          className="w-9 h-9 rounded-full object-cover"
-                          alt={r.reviewer?.name}
-                        />
-                        <div>
-                          <p className="text-sm font-semibold text-gray-900">{r.reviewer?.name}</p>
-                          <p className="text-xs text-gray-400">{formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</p>
+              <div>
+                <ul className="divide-y divide-gray-100">
+                  {ratings.map(r => (
+                    <li key={r.id} className="p-6 animate-fade-in">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={getImageUrl(r.reviewer?.avatarUrl) || `https://ui-avatars.com/api/?name=${encodeURIComponent(r.reviewer?.name || 'U')}&background=6366f1&color=fff`}
+                            className="w-9 h-9 rounded-full object-cover"
+                            alt={r.reviewer?.name}
+                          />
+                          <div>
+                            <p className="text-sm font-semibold text-gray-900">{r.reviewer?.name}</p>
+                            <p className="text-xs text-gray-400">{formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</p>
+                          </div>
                         </div>
+                        <StarRating stars={r.stars} size="sm" />
                       </div>
-                      <StarRating stars={r.stars} size="sm" />
-                    </div>
-                    {r.comment && (
-                      <p className="mt-3 text-sm text-gray-600 leading-relaxed">{r.comment}</p>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                      {r.comment && (
+                        <p className="mt-3 text-sm text-gray-600 leading-relaxed">{r.comment}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {ratings.length < ratingsTotal && (
+                  <div className="p-4 border-t border-gray-100 text-center">
+                    <button
+                      onClick={handleLoadMoreRatings}
+                      disabled={loadingMoreRatings}
+                      className="btn-secondary text-sm px-6 py-2 disabled:opacity-50"
+                    >
+                      {loadingMoreRatings ? 'Loading...' : 'Load More Reviews'}
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
 import { Bell, CheckCheck, Gavel, Trophy, Zap, Info, ArrowRight, BellOff } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -19,9 +20,12 @@ const TYPE_CONFIG: Record<string, { icon: any; color: string; bg: string }> = {
 };
 
 export default function NotificationsPage() {
-  const { user, loading: authLoading, clearUnread, refreshUnread } = useAuth();
+  const { user, loading: authLoading, unreadCount, clearUnread, refreshUnread } = useAuth();
   const router = useRouter();
   const [notifications, setNotifications] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
 
@@ -29,40 +33,67 @@ export default function NotificationsPage() {
     if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
 
-  useEffect(() => {
-    const fetch = async () => {
-      if (!user) return;
-      try {
-        const res = await api.get('/notifications');
-        setNotifications(Array.isArray(res.data) ? res.data : []);
-        await refreshUnread();
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
+  const fetchNotifications = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const unreadParam = filter === 'unread' ? '&unreadOnly=true' : '';
+      const res = await api.get(`/notifications?page=${page}&limit=20${unreadParam}`);
+      const payload = res.data;
+      if (Array.isArray(payload)) {
+        setNotifications(payload);
+        setTotal(payload.length);
+        setTotalPages(1);
+      } else {
+        setNotifications(Array.isArray(payload?.data) ? payload.data : []);
+        setTotal(typeof payload?.total === 'number' ? payload.total : 0);
+        setTotalPages(typeof payload?.totalPages === 'number' ? Math.max(1, payload.totalPages) : 1);
       }
-    };
-    fetch();
-  }, [user, refreshUnread]);
+      await refreshUnread();
+    } catch (e) {
+      console.error(e);
+      toast.error('Failed to load notifications');
+    } finally {
+      setLoading(false);
+    }
+  }, [user, page, filter, refreshUnread]);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
 
   const markAllRead = async () => {
     try {
       await api.patch('/notifications/read-all');
-      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      if (filter === 'unread') {
+        setNotifications([]);
+        setTotal(0);
+        setTotalPages(1);
+      } else {
+        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      }
       clearUnread();
-    } catch (e) {}
+    } catch {
+      toast.error('Failed to mark all notifications as read');
+    }
   };
 
   const markOneRead = async (id: string) => {
     try {
       await api.patch(`/notifications/${id}/read`);
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+      if (filter === 'unread') {
+        setNotifications(prev => prev.filter(n => n.id !== id));
+        setTotal(t => Math.max(0, t - 1));
+      } else {
+        setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+      }
       await refreshUnread();
-    } catch (e) {}
+    } catch {
+      toast.error('Failed to update notification');
+    }
   };
 
   const filtered = filter === 'unread' ? notifications.filter(n => !n.isRead) : notifications;
-  const unreadCount = notifications.filter(n => !n.isRead).length;
 
   if (authLoading || !user) return null;
 
@@ -94,12 +125,15 @@ export default function NotificationsPage() {
           {(['all', 'unread'] as const).map(f => (
             <button
               key={f}
-              onClick={() => setFilter(f)}
+              onClick={() => {
+                setFilter(f);
+                setPage(1);
+              }}
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                 filter === f ? 'bg-indigo-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              {f === 'all' ? `All (${notifications.length})` : `Unread (${unreadCount})`}
+              {f === 'all' ? `All (${filter === 'all' ? total : notifications.length})` : `Unread (${unreadCount})`}
             </button>
           ))}
         </div>
@@ -131,41 +165,63 @@ export default function NotificationsPage() {
             </p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {filtered.map(notif => {
-              const config = TYPE_CONFIG[notif.type] || TYPE_CONFIG.payment_status;
-              const Icon = config.icon;
-              return (
-                <div
-                  key={notif.id}
-                  className={`card p-4 flex items-start gap-3 transition-all hover:shadow-md cursor-pointer group ${!notif.isRead ? 'border-l-4 border-indigo-400' : ''}`}
-                  onClick={() => {
-                    if (!notif.isRead) markOneRead(notif.id);
-                    if (notif.relatedAuctionId) router.push(`/auctions/${notif.relatedAuctionId}`);
-                  }}
+          <div className="space-y-4">
+            <div className="space-y-2">
+              {filtered.map(notif => {
+                const config = TYPE_CONFIG[notif.type] || TYPE_CONFIG.payment_status;
+                const Icon = config.icon;
+                return (
+                  <div
+                    key={notif.id}
+                    className={`card p-4 flex items-start gap-3 transition-all hover:shadow-md cursor-pointer group ${!notif.isRead ? 'border-l-4 border-indigo-400' : ''}`}
+                    onClick={() => {
+                      if (!notif.isRead) markOneRead(notif.id);
+                      if (notif.relatedAuctionId) router.push(`/auctions/${notif.relatedAuctionId}`);
+                    }}
+                  >
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${config.bg}`}>
+                      <Icon className={`w-5 h-5 ${config.color}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm ${notif.isRead ? 'text-gray-600' : 'text-gray-900 font-medium'}`}>
+                        {notif.message}
+                      </p>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 ml-2">
+                      {!notif.isRead && (
+                        <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 flex-shrink-0" />
+                      )}
+                      {notif.relatedAuctionId && (
+                        <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-indigo-500 transition-colors" />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  disabled={page === 1}
+                  className="btn-secondary text-xs px-4 py-2 disabled:opacity-40"
                 >
-                  <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${config.bg}`}>
-                    <Icon className={`w-5 h-5 ${config.color}`} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className={`text-sm ${notif.isRead ? 'text-gray-600' : 'text-gray-900 font-medium'}`}>
-                      {notif.message}
-                    </p>
-                    <p className="text-xs text-gray-400 mt-1">
-                      {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 ml-2">
-                    {!notif.isRead && (
-                      <span className="w-2.5 h-2.5 rounded-full bg-indigo-500 flex-shrink-0" />
-                    )}
-                    {notif.relatedAuctionId && (
-                      <ArrowRight className="w-4 h-4 text-gray-300 group-hover:text-indigo-500 transition-colors" />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                  Previous
+                </button>
+                <span className="text-xs text-gray-500">Page {page} of {totalPages}</span>
+                <button
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  disabled={page === totalPages}
+                  className="btn-secondary text-xs px-4 py-2 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>

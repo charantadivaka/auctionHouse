@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
+import { getImageUrl } from '@/lib/media';
 import Navbar from '@/components/Navbar';
-import { AlertCircle, Save, Plus, X, Image as ImageIcon } from 'lucide-react';
+import { AlertCircle, Save, Plus, X, Image as ImageIcon, RefreshCw } from 'lucide-react';
 
 export default function EditAuction() {
   const params = useParams();
@@ -18,9 +19,11 @@ export default function EditAuction() {
   const [imageUrlInput, setImageUrlInput] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [auctionType, setAuctionType] = useState<'timed' | 'manual'>('timed');
+  const [bidsCount, setBidsCount] = useState(0);
 
   const [form, setForm] = useState({
     title: '',
@@ -39,47 +42,58 @@ export default function EditAuction() {
     if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
 
-  useEffect(() => {
-    const fetch = async () => {
-      try {
-        const [auctionRes, catsRes] = await Promise.all([
-          api.get(`/auctions/${id}`),
-          api.get('/categories'),
-        ]);
-        const auction = auctionRes.data;
-        if (auction.creator?.id !== user?.id) {
-          router.push(`/auctions/${id}`);
-          return;
-        }
-        setCategories(catsRes.data);
-        setAuctionType(auction.auctionType || 'timed');
-        const toLocalInput = (d?: string) => {
-          if (!d) return '';
-          const dt = new Date(d);
-          const off = dt.getTimezoneOffset() * 60000;
-          return new Date(dt.getTime() - off).toISOString().slice(0, 16);
-        };
-        setForm({
-          title: auction.title || '',
-          description: auction.description || '',
-          categoryId: auction.category?.id || '',
-          condition: auction.condition || 'good',
-          minBidIncrement: auction.minBidIncrement?.toString() || '1',
-          reservePrice: auction.reservePrice?.toString() || '',
-          endTime: toLocalInput(auction.endTime),
-          location: auction.location || '',
-          shippingInfo: auction.shippingInfo || '',
-          videoUrl: auction.videoUrl || '',
-        });
-        setImageUrls(auction.images?.length > 0 ? auction.images : []);
-      } catch (err) {
-        setError('Failed to load auction');
-      } finally {
-        setLoading(false);
+  const loadAuction = useCallback(async () => {
+    if (!user || !id) return;
+    setLoading(true);
+    setLoadError('');
+    try {
+      const [auctionRes, catsRes] = await Promise.all([
+        api.get(`/auctions/${id}`),
+        api.get('/categories'),
+      ]);
+      const auction = auctionRes.data;
+      if (auction.creator?.id !== user.id) {
+        router.push(`/auctions/${id}`);
+        return;
       }
-    };
-    if (user && id) fetch();
+      if (auction.status === 'sold' || auction.status === 'cancelled') {
+        router.push(`/auctions/${id}`);
+        return;
+      }
+      setCategories(catsRes.data);
+      setAuctionType(auction.auctionType || 'timed');
+      setBidsCount(Number(auction.bidsCount) || 0);
+      const toLocalInput = (d?: string) => {
+        if (!d) return '';
+        const dt = new Date(d);
+        if (isNaN(dt.getTime())) return '';
+        const off = dt.getTimezoneOffset() * 60000;
+        return new Date(dt.getTime() - off).toISOString().slice(0, 16);
+      };
+      setForm({
+        title: auction.title || '',
+        description: auction.description || '',
+        categoryId: auction.category?.id || '',
+        condition: auction.condition || 'good',
+        minBidIncrement: auction.minBidIncrement?.toString() || '1',
+        reservePrice: auction.reservePrice?.toString() || '',
+        endTime: toLocalInput(auction.endTime),
+        location: auction.location || '',
+        shippingInfo: auction.shippingInfo || '',
+        videoUrl: auction.videoUrl || '',
+      });
+      setImageUrls(auction.images?.length > 0 ? auction.images : []);
+    } catch (err: any) {
+      const msg = err.response?.data?.message;
+      setLoadError(Array.isArray(msg) ? msg[0] : msg || 'Failed to load auction');
+    } finally {
+      setLoading(false);
+    }
   }, [id, user, router]);
+
+  useEffect(() => {
+    if (user && id) loadAuction();
+  }, [user, id, loadAuction]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -104,7 +118,8 @@ export default function EditAuction() {
       });
       setImageUrls(prev => [...prev, res.data.url]);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to upload image');
+      const msg = err.response?.data?.message;
+      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to upload image');
     } finally {
       setUploadingImage(false);
       // clear the input
@@ -117,17 +132,29 @@ export default function EditAuction() {
     setError('');
     setSaving(true);
     try {
-      await api.patch(`/auctions/${id}`, {
-        ...form,
-        categoryId: form.categoryId ? form.categoryId : undefined,
-        location: form.location ? form.location : undefined,
-        shippingInfo: form.shippingInfo ? form.shippingInfo : undefined,
-        minBidIncrement: form.minBidIncrement ? Number(form.minBidIncrement) : undefined,
-        reservePrice: form.reservePrice ? Number(form.reservePrice) : null,
-        endTime: auctionType === 'timed' && form.endTime ? new Date(form.endTime).toISOString() : undefined,
-        images: imageUrls.filter(u => u.trim() !== ''),
-        videoUrl: form.videoUrl || undefined,
-      });
+      const hasBids = bidsCount > 0;
+      const payload = hasBids
+        ? {
+            ...(auctionType === 'timed' && form.endTime
+              ? { endTime: new Date(form.endTime).toISOString() }
+              : {}),
+          }
+        : {
+            ...form,
+            categoryId: form.categoryId ? form.categoryId : undefined,
+            location: form.location ? form.location : undefined,
+            shippingInfo: form.shippingInfo ? form.shippingInfo : undefined,
+            minBidIncrement: form.minBidIncrement ? Number(form.minBidIncrement) : undefined,
+            reservePrice: form.reservePrice ? Number(form.reservePrice) : null,
+            endTime:
+              auctionType === 'timed' && form.endTime
+                ? new Date(form.endTime).toISOString()
+                : undefined,
+            images: imageUrls.filter(u => u.trim() !== ''),
+            videoUrl: form.videoUrl || undefined,
+          };
+
+      await api.patch(`/auctions/${id}`, payload);
       router.push(`/auctions/${id}`);
     } catch (err: any) {
       const msg = err.response?.data?.message;
@@ -148,6 +175,27 @@ export default function EditAuction() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-gray-50">
+        <Navbar />
+        <div className="flex flex-col justify-center items-center h-96 gap-4 px-4 text-center">
+          <AlertCircle className="w-12 h-12 text-red-500" />
+          <h2 className="text-xl font-bold text-gray-900">Unable to load auction</h2>
+          <p className="text-sm text-gray-500">{loadError}</p>
+          <div className="flex gap-3">
+            <button onClick={loadAuction} className="btn-primary flex items-center gap-2">
+              <RefreshCw className="w-4 h-4" /> Retry
+            </button>
+            <button onClick={() => router.back()} className="btn-secondary">Go Back</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const hasBids = bidsCount > 0;
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar />
@@ -158,6 +206,16 @@ export default function EditAuction() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-6">
+          {hasBids && (
+            <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-xl text-sm">
+              <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+              <span>
+                {bidsCount} bid{bidsCount === 1 ? '' : 's'} already placed. Listing details and reserve price are locked;{' '}
+                {auctionType === 'timed' ? 'you can still extend the end date & time.' : 'no further edits are permitted.'}
+              </span>
+            </div>
+          )}
+
           {error && (
             <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm animate-fade-in">
               <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" /> {error}
@@ -168,23 +226,23 @@ export default function EditAuction() {
             <h2 className="text-base font-bold text-gray-900">Basic Information</h2>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Title</label>
-              <input name="title" required value={form.title} onChange={handleChange} className="input-field" />
+              <input name="title" required disabled={hasBids} value={form.title} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label>
-              <textarea name="description" required rows={4} value={form.description} onChange={handleChange} className="input-field resize-none" />
+              <textarea name="description" required disabled={hasBids} rows={4} value={form.description} onChange={handleChange} className="input-field resize-none disabled:bg-gray-100 disabled:text-gray-500" />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label>
-                <select name="categoryId" value={form.categoryId} onChange={handleChange} className="input-field" suppressHydrationWarning>
+                <select name="categoryId" disabled={hasBids} value={form.categoryId} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
                   <option value="">Select category</option>
                   {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Condition</label>
-                <select name="condition" value={form.condition} onChange={handleChange} className="input-field" suppressHydrationWarning>
+                <select name="condition" disabled={hasBids} value={form.condition} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
                   <option value="new">New</option>
                   <option value="like_new">Like New</option>
                   <option value="good">Good</option>
@@ -202,14 +260,14 @@ export default function EditAuction() {
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment ($)</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input type="number" name="minBidIncrement" min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7" />
+                  <input type="number" name="minBidIncrement" disabled={hasBids} min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price ($)</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input type="number" name="reservePrice" min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7" placeholder="Optional (clear to remove)" />
+                  <input type="number" name="reservePrice" disabled={hasBids} min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" placeholder="Optional (clear to remove)" />
                 </div>
               </div>
             </div>
@@ -230,20 +288,23 @@ export default function EditAuction() {
                 <div className="grid grid-cols-5 gap-4">
                   {imageUrls.map((url, idx) => (
                     <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 group bg-gray-50">
-                      <img src={url} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
-                      <button 
-                        type="button" 
-                        onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))} 
-                        className="absolute top-1 right-1 bg-white/90 text-red-500 rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      <img src={getImageUrl(url)} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
+                      {!hasBids && (
+                        <button
+                          type="button"
+                          onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))}
+                          className="absolute top-1 right-1 bg-white/90 text-red-500 rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white"
+                          aria-label={`Remove image ${idx + 1}`}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
               )}
 
-              {imageUrls.length < 5 && (
+              {!hasBids && imageUrls.length < 5 && (
                 <div className="flex items-center gap-3">
                   <label className="flex-1 cursor-pointer">
                     <div className="flex items-center justify-center gap-2 border-2 border-dashed border-gray-300 rounded-xl p-6 hover:border-indigo-500 hover:bg-indigo-50 transition-colors">
@@ -299,7 +360,7 @@ export default function EditAuction() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1.5">Video URL (optional)</label>
-              <input type="url" name="videoUrl" value={form.videoUrl} onChange={handleChange} className="input-field" placeholder="https://youtube.com/watch?v=..." />
+              <input type="url" name="videoUrl" disabled={hasBids} value={form.videoUrl} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" placeholder="https://youtube.com/watch?v=..." />
             </div>
           </div>
 
@@ -308,18 +369,18 @@ export default function EditAuction() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Item Location</label>
-                <input name="location" value={form.location} onChange={handleChange} className="input-field" />
+                <input name="location" disabled={hasBids} value={form.location} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Shipping Info</label>
-                <input name="shippingInfo" value={form.shippingInfo} onChange={handleChange} className="input-field" />
+                <input name="shippingInfo" disabled={hasBids} value={form.shippingInfo} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
               </div>
             </div>
           </div>
 
           <div className="flex justify-end gap-3 pb-8">
             <button type="button" onClick={() => router.push(`/auctions/${id}`)} className="btn-secondary">Cancel</button>
-            <button type="submit" disabled={saving} className="btn-primary px-8 flex items-center gap-2">
+            <button type="submit" disabled={saving || (hasBids && auctionType !== 'timed')} className="btn-primary px-8 flex items-center gap-2 disabled:opacity-50">
               {saving ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Save className="w-4 h-4" />}
               {saving ? 'Saving...' : 'Save Changes'}
             </button>

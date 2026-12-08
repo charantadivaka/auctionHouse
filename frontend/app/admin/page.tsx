@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle, Search, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { getImageUrl } from '@/lib/media';
 import toast from 'react-hot-toast';
 
 type Tab = 'stats' | 'users' | 'auctions';
@@ -30,12 +31,23 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [usersPage, setUsersPage] = useState(1);
+  const [usersTotal, setUsersTotal] = useState(0);
   const [usersTotalPages, setUsersTotalPages] = useState(1);
   const [auctions, setAuctions] = useState<any[]>([]);
   const [auctionsPage, setAuctionsPage] = useState(1);
+  const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [auctionsTotalPages, setAuctionsTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [userSearch, setUserSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(userSearch.trim());
+      setUsersPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [userSearch]);
 
   useEffect(() => {
     if (!authLoading && (!user || user.role !== 'admin')) {
@@ -43,28 +55,33 @@ export default function AdminDashboard() {
     }
   }, [user, authLoading, router]);
 
+  const fetchAdminData = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      const searchParam = debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : '';
+      const [statsRes, usersRes, auctionsRes] = await Promise.all([
+        api.get('/admin/stats'),
+        api.get(`/admin/users?page=${usersPage}&limit=20${searchParam}`),
+        api.get(`/auctions?status=active&page=${auctionsPage}&limit=10`),
+      ]);
+      setStats(statsRes.data);
+      setUsers(usersRes.data.data || []);
+      setUsersTotal(usersRes.data.total ?? 0);
+      setUsersTotalPages(usersRes.data.totalPages || 1);
+      setAuctions(auctionsRes.data.data || []);
+      setAuctionsTotal(auctionsRes.data.total ?? 0);
+      setAuctionsTotalPages(auctionsRes.data.totalPages || 1);
+    } catch (err: any) {
+      console.error('Failed to load admin data', err);
+      toast.error(err.response?.data?.message || 'Failed to load admin dashboard data');
+    } finally {
+      setLoading(false);
+    }
+  }, [user, usersPage, auctionsPage, debouncedSearch]);
+
   useEffect(() => {
-    const fetchData = async () => {
-      if (!user || user.role !== 'admin') return;
-      try {
-        const [statsRes, usersRes, auctionsRes] = await Promise.all([
-          api.get('/admin/stats'),
-          api.get(`/admin/users?page=${usersPage}&limit=20`),
-          api.get(`/auctions?status=active&page=${auctionsPage}&limit=10`),
-        ]);
-        setStats(statsRes.data);
-        setUsers(usersRes.data.data || []);
-        setUsersTotalPages(usersRes.data.totalPages || 1);
-        setAuctions(auctionsRes.data.data || []);
-        setAuctionsTotalPages(auctionsRes.data.totalPages || 1);
-      } catch (err) {
-        console.error('Failed to load admin data', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, [user, usersPage, auctionsPage]);
+    fetchAdminData();
+  }, [fetchAdminData]);
 
   const toggleUserStatus = async (userId: string) => {
     try {
@@ -80,16 +97,16 @@ export default function AdminDashboard() {
     if (!confirm('Cancel this auction? This cannot be undone.')) return;
     try {
       await api.patch(`/admin/auctions/${auctionId}/cancel`);
-      setAuctions(prev => prev.filter(a => a.id !== auctionId));
       toast.success('Auction cancelled');
+      if (auctions.length === 1 && auctionsPage > 1) {
+        setAuctionsPage(p => Math.max(1, p - 1));
+      } else {
+        await fetchAdminData();
+      }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to cancel auction');
     }
   };
-
-  const filteredUsers = users.filter(u =>
-    !userSearch || u.name?.toLowerCase().includes(userSearch.toLowerCase()) || u.email?.toLowerCase().includes(userSearch.toLowerCase())
-  );
 
   if (authLoading || loading || !user || user.role !== 'admin') {
     return (
@@ -147,7 +164,7 @@ export default function AdminDashboard() {
         {tab === 'users' && (
           <div className="card overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
-              <h2 className="font-bold text-gray-900">Users ({filteredUsers.length})</h2>
+              <h2 className="font-bold text-gray-900">Users ({usersTotal})</h2>
               <div className="relative w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                 <input
@@ -169,11 +186,11 @@ export default function AdminDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredUsers.map(u => (
+                  {users.map(u => (
                     <tr key={u.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <img className="h-9 w-9 rounded-xl object-cover flex-shrink-0" src={u.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}&background=6366f1&color=fff`} alt="" />
+                          <img className="h-9 w-9 rounded-xl object-cover flex-shrink-0" src={getImageUrl(u.avatarUrl) || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}&background=6366f1&color=fff`} alt={u.name} />
                           <div>
                             <Link href={`/profile/${u.id}`} className="text-sm font-semibold text-gray-900 hover:text-indigo-600 transition-colors">{u.name}</Link>
                             <p className="text-xs text-gray-400">{u.email}</p>
@@ -203,7 +220,7 @@ export default function AdminDashboard() {
                   ))}
                 </tbody>
               </table>
-              {filteredUsers.length === 0 && (
+              {users.length === 0 && (
                 <div className="py-12 text-center text-sm text-gray-400">No users found.</div>
               )}
             </div>
@@ -233,7 +250,7 @@ export default function AdminDashboard() {
         {tab === 'auctions' && (
           <div className="card overflow-hidden">
             <div className="px-6 py-4 border-b border-gray-100">
-              <h2 className="font-bold text-gray-900">Active Auctions ({auctions.length})</h2>
+              <h2 className="font-bold text-gray-900">Active Auctions ({auctionsTotal})</h2>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-100">
