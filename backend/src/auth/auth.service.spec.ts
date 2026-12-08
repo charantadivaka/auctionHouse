@@ -263,6 +263,20 @@ describe('AuthService', () => {
         'otp_attempts:test@example.com',
       );
     });
+
+    it('should sign access JWT with type: "access" upon valid OTP', async () => {
+      const user = makeUser();
+      redisClient.get.mockResolvedValue('123456');
+      redisClient.incr.mockResolvedValue(1);
+      repo.findOneBy.mockResolvedValue(user);
+
+      await service.verifyOtp('test@example.com', '123456');
+
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: user.id, email: user.email, role: user.role, type: 'access' },
+        { expiresIn: '15m' },
+      );
+    });
   });
 
   describe('resendOtp()', () => {

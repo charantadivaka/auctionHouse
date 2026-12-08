@@ -43,7 +43,7 @@ export class AuthService {
 
   private generateAccessToken(user: User): string {
     return this.jwtService.sign(
-      { sub: user.id, email: user.email, role: user.role },
+      { sub: user.id, email: user.email, role: user.role, type: 'access' },
       { expiresIn: '15m' },
     );
   }
