@@ -1,8 +1,10 @@
 import { IsEmail, IsNotEmpty, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { NormalizeEmail } from '../../common/decorators/normalize-email.decorator';
 
 export class ResetPasswordDto {
   @ApiProperty({ example: 'charan@example.com' })
+  @NormalizeEmail()
   @IsEmail()
   email: string;
 

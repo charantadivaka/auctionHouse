@@ -148,6 +148,22 @@ describe('AuthService', () => {
       expect(savedUser.password).not.toBe('PlainPass1!');
       expect(await bcrypt.compare('PlainPass1!', savedUser.password)).toBe(true);
     });
+
+    it('should normalize mixed-case and whitespace emails on register()', async () => {
+      repo.findOneBy.mockResolvedValue(null);
+      const res = await service.register({
+        name: 'Case User',
+        email: '  Mixed.Case@Example.COM  ',
+        password: 'SecureP@ss1',
+      } as any);
+
+      expect(repo.findOneBy).toHaveBeenCalledWith({ email: 'mixed.case@example.com' });
+      expect(res.email).toBe('mixed.case@example.com');
+      expect(mailService.sendVerificationEmail).toHaveBeenCalledWith(
+        'mixed.case@example.com',
+        expect.stringContaining('email=mixed.case%40example.com'),
+      );
+    });
   });
 
   // ── login() ───────────────────────────────────────────────────────────────
@@ -186,10 +202,11 @@ describe('AuthService', () => {
       repo.findOneBy.mockResolvedValue(user);
       repo.save.mockResolvedValue(user);
 
-      const result = await service.login({ email: 'test@example.com', password: 'Password1!' });
+      const result = await service.login({ email: '  TEST@Example.COM ', password: 'Password1!' });
       expect(result.requiresOtp).toBe(true);
       expect(result.email).toBe('test@example.com');
       expect(result.message).toContain('verification code');
+      expect(repo.findOneBy).toHaveBeenCalledWith({ email: 'test@example.com' });
     });
   });
 

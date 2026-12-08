@@ -33,6 +33,10 @@ export class AuthService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
+  private normalizeEmail(email: string): string {
+    return email.trim().toLowerCase();
+  }
+
   private getRefreshSecret(): string {
     const secret = this.configService.get<string>('JWT_REFRESH_SECRET');
     if (!secret) {
@@ -61,7 +65,11 @@ export class AuthService {
       const challenge = this.jwtService.verify(challengeToken, {
         secret: this.getChallengeSecret(),
       });
-      if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
+      if (
+        challenge?.type !== 'otp_challenge' ||
+        typeof challenge?.email !== 'string' ||
+        this.normalizeEmail(challenge.email) !== this.normalizeEmail(email)
+      ) {
         throw new UnauthorizedException('Invalid login session');
       }
     } catch {
@@ -101,7 +109,8 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto) {
-    const existing = await this.usersRepository.findOneBy({ email: dto.email });
+    const email = this.normalizeEmail(dto.email);
+    const existing = await this.findUserWithSelect({ email }, ['id']);
     if (existing) {
       throw new ConflictException('An account with this email already exists');
     }
@@ -115,7 +124,7 @@ export class AuthService {
 
     const user = this.usersRepository.create({
       name: dto.name,
-      email: dto.email,
+      email,
       password: hashed,
       isEmailVerified: false, // must verify
       emailVerificationToken: hashedToken,
@@ -126,8 +135,8 @@ export class AuthService {
 
     // Send verification email
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
-    const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(dto.email)}`;
-    await this.mailService.sendVerificationEmail(dto.email, verifyLink);
+    const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(email)}`;
+    await this.mailService.sendVerificationEmail(email, verifyLink);
 
     // Don't return tokens yet — user must verify first
     return {
@@ -138,16 +147,17 @@ export class AuthService {
 
   private async findUserWithSelect(
     criteria: { email?: string; id?: string },
-    selectFields: string[],
+    selectFields: string[] = [],
   ): Promise<User | null> {
+    const normalizedEmail = criteria.email ? this.normalizeEmail(criteria.email) : undefined;
     try {
       if (typeof this.usersRepository.createQueryBuilder === 'function') {
         const qb = this.usersRepository.createQueryBuilder('user');
         for (const field of selectFields) {
           qb.addSelect(`user.${field}`);
         }
-        if (criteria.email) {
-          qb.where('user.email = :email', { email: criteria.email });
+        if (normalizedEmail) {
+          qb.where('LOWER(user.email) = :email', { email: normalizedEmail });
         } else if (criteria.id) {
           qb.where('user.id = :id', { id: criteria.id });
         }
@@ -156,13 +166,14 @@ export class AuthService {
     } catch {
       // Fallback for mock environments
     }
-    return criteria.email
-      ? this.usersRepository.findOneBy({ email: criteria.email })
+    return normalizedEmail
+      ? this.usersRepository.findOneBy({ email: normalizedEmail })
       : this.usersRepository.findOneBy({ id: criteria.id! });
   }
 
   async verifyEmail(email: string, token: string) {
-    const user = await this.findUserWithSelect({ email }, [
+    const normalizedEmail = this.normalizeEmail(email);
+    const user = await this.findUserWithSelect({ email: normalizedEmail }, [
       'emailVerificationToken',
       'emailVerificationExpires',
     ]);
@@ -190,13 +201,14 @@ export class AuthService {
   }
 
   async resendVerificationEmail(email: string) {
-    const cooldownKey = `verify_cooldown:${email}`;
+    const normalizedEmail = this.normalizeEmail(email);
+    const cooldownKey = `verify_cooldown:${normalizedEmail}`;
     const onCooldown = await this.redis.get(cooldownKey);
     if (onCooldown) {
       throw new BadRequestException('Please wait before requesting another verification email.');
     }
 
-    const user = await this.usersRepository.findOneBy({ email });
+    const user = await this.findUserWithSelect({ email: normalizedEmail });
     if (!user || user.isEmailVerified) {
       return {
         message: 'If your account exists and is unverified, a verification link has been sent.',
@@ -210,8 +222,8 @@ export class AuthService {
     await this.redis.set(cooldownKey, '1', 'EX', 60);
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
-    const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(email)}`;
-    await this.mailService.sendVerificationEmail(email, verifyLink);
+    const verifyLink = `${frontendUrl}/verify-email?token=${rawToken}&email=${encodeURIComponent(normalizedEmail)}`;
+    await this.mailService.sendVerificationEmail(normalizedEmail, verifyLink);
 
     return {
       message: 'If your account exists and is unverified, a verification link has been sent.',
@@ -246,39 +258,41 @@ export class AuthService {
     }
 
     // Generate a cryptographically secure 6-digit OTP and store it in Redis for 5 minutes
+    const normalizedEmail = this.normalizeEmail(user.email);
     const otp = crypto.randomInt(100000, 1000000).toString();
-    const otpKey = `otp:${user.email}`;
-    const attemptsKey = `otp_attempts:${user.email}`;
-    const cooldownKey = `otp_cooldown:${user.email}`;
+    const otpKey = `otp:${normalizedEmail}`;
+    const attemptsKey = `otp_attempts:${normalizedEmail}`;
+    const cooldownKey = `otp_cooldown:${normalizedEmail}`;
 
     await this.redis.set(otpKey, otp, 'EX', 300); // 5 min TTL
     await this.redis.set(attemptsKey, '0', 'EX', 300);
     await this.redis.set(cooldownKey, '1', 'EX', 60);
 
-    await this.mailService.sendOtp(user.email, otp);
+    await this.mailService.sendOtp(normalizedEmail, otp);
 
     const challengeToken = this.jwtService.sign(
-      { sub: user.id, email: user.email, type: 'otp_challenge' },
+      { sub: user.id, email: normalizedEmail, type: 'otp_challenge' },
       { secret: this.getChallengeSecret(), expiresIn: '10m' },
     );
 
     return {
       requiresOtp: true,
       message: 'A 6-digit verification code has been sent to your email.',
-      email: user.email,
+      email: normalizedEmail,
       challengeToken,
     };
   }
 
   async verifyOtp(email: string, otp: string, challengeToken: string) {
+    const normalizedEmail = this.normalizeEmail(email);
     this.verifyChallengeToken(
-      email,
+      normalizedEmail,
       challengeToken,
       'Valid login challenge is required to verify OTP',
     );
 
-    const otpKey = `otp:${email}`;
-    const attemptsKey = `otp_attempts:${email}`;
+    const otpKey = `otp:${normalizedEmail}`;
+    const attemptsKey = `otp_attempts:${normalizedEmail}`;
 
     const storedOtp = await this.redis.get(otpKey);
     if (!storedOtp) {
@@ -300,9 +314,9 @@ export class AuthService {
     }
 
     // OTP is valid — clean up Redis keys
-    await this.redis.del(otpKey, attemptsKey, `otp_cooldown:${email}`);
+    await this.redis.del(otpKey, attemptsKey, `otp_cooldown:${normalizedEmail}`);
 
-    const user = await this.usersRepository.findOneBy({ email });
+    const user = await this.findUserWithSelect({ email: normalizedEmail });
     if (!user) throw new NotFoundException('User not found');
     if (!user.isActive) {
       throw new UnauthorizedException('Your account has been suspended');
@@ -324,19 +338,20 @@ export class AuthService {
   }
 
   async resendOtp(email: string, challengeToken: string) {
+    const normalizedEmail = this.normalizeEmail(email);
     this.verifyChallengeToken(
-      email,
+      normalizedEmail,
       challengeToken,
       'Valid login challenge is required to resend OTP',
     );
 
-    const cooldownKey = `otp_cooldown:${email}`;
+    const cooldownKey = `otp_cooldown:${normalizedEmail}`;
     const onCooldown = await this.redis.get(cooldownKey);
     if (onCooldown) {
       throw new BadRequestException('Please wait before requesting another verification code.');
     }
 
-    const user = await this.usersRepository.findOneBy({ email });
+    const user = await this.findUserWithSelect({ email: normalizedEmail });
     if (!user) {
       throw new NotFoundException('User not found');
     }
@@ -348,18 +363,18 @@ export class AuthService {
     }
 
     const otp = crypto.randomInt(100000, 1000000).toString();
-    const otpKey = `otp:${user.email}`;
-    const attemptsKey = `otp_attempts:${user.email}`;
+    const otpKey = `otp:${normalizedEmail}`;
+    const attemptsKey = `otp_attempts:${normalizedEmail}`;
 
     await this.redis.set(otpKey, otp, 'EX', 300); // 5 min TTL
     await this.redis.set(attemptsKey, '0', 'EX', 300);
     await this.redis.set(cooldownKey, '1', 'EX', 60);
 
-    await this.mailService.sendOtp(user.email, otp);
+    await this.mailService.sendOtp(normalizedEmail, otp);
 
     return {
       message: 'A new 6-digit verification code has been sent to your email.',
-      email: user.email,
+      email: normalizedEmail,
     };
   }
 
@@ -368,13 +383,14 @@ export class AuthService {
       throw new UnauthorizedException('No user from google');
     }
 
-    let user = await this.usersRepository.findOneBy({ email: req.user.email });
+    const email = this.normalizeEmail(req.user.email);
+    let user = await this.findUserWithSelect({ email });
 
     if (!user) {
       // Create a new user since they don't exist
       user = this.usersRepository.create({
         name: `${req.user.firstName} ${req.user.lastName}`.trim(),
-        email: req.user.email,
+        email,
         password: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12),
         isEmailVerified: true, // Google OAuth implies verified email
         avatarUrl: req.user.picture,
@@ -431,7 +447,8 @@ export class AuthService {
   }
 
   async forgotPassword(email: string) {
-    const user = await this.usersRepository.findOneBy({ email });
+    const normalizedEmail = this.normalizeEmail(email);
+    const user = await this.findUserWithSelect({ email: normalizedEmail });
     // Always return success to prevent email enumeration
     if (!user) return { message: 'If this email exists, a reset link has been sent.' };
 
@@ -441,15 +458,16 @@ export class AuthService {
     await this.usersRepository.save(user);
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
-    const resetLink = `${frontendUrl}/reset-password?token=${token}&email=${encodeURIComponent(email)}`;
+    const resetLink = `${frontendUrl}/reset-password?token=${token}&email=${encodeURIComponent(normalizedEmail)}`;
 
-    await this.mailService.sendPasswordReset(email, resetLink);
+    await this.mailService.sendPasswordReset(normalizedEmail, resetLink);
 
     return { message: 'If this email exists, a reset link has been sent.' };
   }
 
   async resetPassword(email: string, token: string, newPassword: string) {
-    const user = await this.findUserWithSelect({ email }, [
+    const normalizedEmail = this.normalizeEmail(email);
+    const user = await this.findUserWithSelect({ email: normalizedEmail }, [
       'resetPasswordToken',
       'resetPasswordExpires',
     ]);
