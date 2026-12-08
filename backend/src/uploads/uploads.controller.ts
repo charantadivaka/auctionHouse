@@ -21,6 +21,7 @@ import {
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ConfigService } from '@nestjs/config';
 import { CloudinaryService } from './cloudinary.service';
+import { Throttle } from '@nestjs/throttler';
 
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -102,6 +103,7 @@ export class UploadsController {
   })
   @ApiResponse({ status: 201, description: 'Returns { url, filename }.' })
   @ApiResponse({ status: 400, description: 'Invalid file type or size.' })
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @UseGuards(JwtAuthGuard)
   @Post('image')
   @UseInterceptors(

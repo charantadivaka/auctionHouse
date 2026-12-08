@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -33,6 +34,7 @@ export class AuthController {
   @ApiOperation({ summary: 'Register a new user account' })
   @ApiResponse({ status: 201, description: 'User registered. A verification email is sent.' })
   @ApiResponse({ status: 409, description: 'Email already in use.' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
@@ -46,6 +48,7 @@ export class AuthController {
   })
   @ApiResponse({ status: 200, description: 'OTP sent to email.' })
   @ApiResponse({ status: 401, description: 'Invalid credentials.' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() dto: LoginDto) {
@@ -59,6 +62,7 @@ export class AuthController {
   })
   @ApiResponse({ status: 200, description: 'Returns { accessToken, refreshToken }.' })
   @ApiResponse({ status: 401, description: 'Invalid or expired OTP.' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('verify-otp')
   verifyOtp(@Body() dto: VerifyOtpDto) {
@@ -70,6 +74,7 @@ export class AuthController {
     summary: 'Resend OTP email',
     description: 'Regenerates and resends the login OTP.',
   })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('resend-otp')
   resendOtp(@Body() dto: ResendOtpDto) {
@@ -82,6 +87,7 @@ export class AuthController {
     description: 'Exchange a valid refresh token for a new access token.',
   })
   @ApiResponse({ status: 200, description: 'Returns new { accessToken }.' })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
@@ -115,6 +121,7 @@ export class AuthController {
   /** POST /auth/forgot-password */
   @ApiOperation({ summary: 'Request a password reset email' })
   @ApiResponse({ status: 200, description: 'Reset email sent if account exists.' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('forgot-password')
   forgotPassword(@Body() dto: ForgotPasswordDto) {
@@ -124,6 +131,7 @@ export class AuthController {
   /** POST /auth/reset-password */
   @ApiOperation({ summary: 'Reset password using token from email' })
   @ApiResponse({ status: 200, description: 'Password updated successfully.' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
@@ -132,6 +140,7 @@ export class AuthController {
 
   /** POST /auth/verify-email */
   @ApiOperation({ summary: 'Verify email address using token from email' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('verify-email')
   verifyEmail(@Body() dto: VerifyEmailDto) {
@@ -140,6 +149,7 @@ export class AuthController {
 
   /** POST /auth/resend-verification */
   @ApiOperation({ summary: 'Resend email verification link' })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('resend-verification')
   resendVerification(@Body() dto: ForgotPasswordDto) {
