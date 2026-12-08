@@ -8,6 +8,7 @@ import {
   Max,
   IsOptional,
   IsArray,
+  ArrayMaxSize,
   IsEnum,
   IsUUID,
   IsUrl,
@@ -33,9 +34,15 @@ export class CreateAuctionDto {
   @MaxLength(2000)
   description: string;
 
-  @ApiPropertyOptional({ type: [String], example: ['https://example.com/image1.jpg'] })
+  @ApiPropertyOptional({ type: [String], example: ['https://example.com/image1.jpg'], maxItems: 5 })
   @IsArray()
+  @ArrayMaxSize(5)
   @IsString({ each: true })
+  @MaxLength(500, { each: true })
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true, require_tld: false },
+    { each: true, message: 'Each image must be a valid http or https URL' },
+  )
   @IsOptional()
   images?: string[];
 
@@ -93,13 +100,18 @@ export class CreateAuctionDto {
   @IsOptional()
   endTime?: string;
 
-  @ApiPropertyOptional({ example: 'New York, NY' })
+  @ApiPropertyOptional({ example: 'New York, NY', maxLength: 120 })
   @IsString()
+  @MaxLength(120)
   @IsOptional()
   location?: string;
 
-  @ApiPropertyOptional({ example: 'Ships worldwide via FedEx. Buyer pays shipping.' })
+  @ApiPropertyOptional({
+    example: 'Ships worldwide via FedEx. Buyer pays shipping.',
+    maxLength: 500,
+  })
   @IsString()
+  @MaxLength(500)
   @IsOptional()
   shippingInfo?: string;
 

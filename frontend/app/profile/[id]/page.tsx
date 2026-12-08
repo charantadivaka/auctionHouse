@@ -9,13 +9,7 @@ import Link from 'next/link';
 import { Star, MapPin, Calendar, Users, UserPlus, UserMinus, Edit2, ArrowRight, Package, Clock, Tag } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import Image from 'next/image';
-
-const getImageUrl = (path: string) => {
-  if (!path) return '';
-  if (path.startsWith('http') || path.startsWith('data:')) return path;
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-  return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
-};
+import { getImageUrl } from '@/lib/media';
 
 function StarRating({ stars, size = 'sm' }: { stars: number; size?: 'sm' | 'md' }) {
   const sz = size === 'md' ? 'w-5 h-5' : 'w-4 h-4';

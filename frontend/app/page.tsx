@@ -9,17 +9,11 @@ import { Tag, ArrowRight, Search, TrendingUp, Zap, Eye } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import CountdownTimer from '@/components/CountdownTimer';
 import { socketManager } from '@/lib/socket';
+import { getImageUrl } from '@/lib/media';
 import toast from 'react-hot-toast';
 
 const CONDITIONS: Record<string, string> = {
   new: 'New', like_new: 'Like New', good: 'Good', fair: 'Fair', poor: 'Poor',
-};
-
-const getImageUrl = (path: string) => {
-  if (!path) return '';
-  if (path.startsWith('http') || path.startsWith('data:')) return path;
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-  return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
 };
 
 const isNextImageSafe = (url: string) => {

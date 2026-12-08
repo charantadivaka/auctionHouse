@@ -1,0 +1,58 @@
+jest.mock('@nestjs/swagger', () => {
+  const noop = () => () => {};
+  return {
+    ApiProperty: noop,
+    ApiPropertyOptional: noop,
+  };
+});
+
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CreateAuctionDto } from './create-auction.dto';
+import { UpdateAuctionDto } from './update-auction.dto';
+
+describe('Auction DTOs (image URL and field bounds validation)', () => {
+  const validPayload = {
+    title: 'Vintage Rolex Submariner',
+    description: 'Pristine vintage watch with original box and papers.',
+    startingPrice: 500,
+    endTime: '2026-12-31T10:00:00Z',
+  };
+
+  it('accepts valid http/https and localhost upload image URLs', async () => {
+    const dto = plainToInstance(CreateAuctionDto, {
+      ...validPayload,
+      images: [
+        'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+        'http://localhost:3001/uploads/032ea8ee-a845-40b4-a6b3-794c93ad9b59.jpg',
+      ],
+    });
+    const errors = await validate(dto);
+    expect(errors).toHaveLength(0);
+  });
+
+  it('rejects data: and javascript: URLs in images', async () => {
+    const dtoData = plainToInstance(CreateAuctionDto, {
+      ...validPayload,
+      images: ['data:image/svg+xml;base64,PHN2Zz4='],
+    });
+    expect((await validate(dtoData)).length).toBeGreaterThan(0);
+
+    const dtoJs = plainToInstance(UpdateAuctionDto, {
+      images: ['javascript:alert(1)'],
+    });
+    expect((await validate(dtoJs)).length).toBeGreaterThan(0);
+  });
+
+  it('rejects more than 5 images or oversized location/shippingInfo', async () => {
+    const dto = plainToInstance(CreateAuctionDto, {
+      ...validPayload,
+      images: Array(6).fill('https://example.com/img.jpg'),
+      location: 'x'.repeat(121),
+      shippingInfo: 'y'.repeat(501),
+    });
+    const errors = await validate(dto);
+    const props = errors.map((e) => e.property);
+    expect(props).toEqual(expect.arrayContaining(['images', 'location', 'shippingInfo']));
+  });
+});

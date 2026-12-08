@@ -8,6 +8,7 @@ import {
   Max,
   IsOptional,
   IsArray,
+  ArrayMaxSize,
   IsEnum,
   IsUUID,
   IsUrl,
@@ -30,7 +31,13 @@ export class UpdateAuctionDto {
   description?: string;
 
   @IsArray()
+  @ArrayMaxSize(5)
   @IsString({ each: true })
+  @MaxLength(500, { each: true })
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true, require_tld: false },
+    { each: true, message: 'Each image must be a valid http or https URL' },
+  )
   @IsOptional()
   images?: string[];
 
@@ -60,10 +67,12 @@ export class UpdateAuctionDto {
   endTime?: string;
 
   @IsString()
+  @MaxLength(120)
   @IsOptional()
   location?: string;
 
   @IsString()
+  @MaxLength(500)
   @IsOptional()
   shippingInfo?: string;
 

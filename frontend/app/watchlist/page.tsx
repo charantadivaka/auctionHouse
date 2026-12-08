@@ -10,13 +10,7 @@ import Image from 'next/image';
 import CountdownTimer from '@/components/CountdownTimer';
 import toast from 'react-hot-toast';
 import { Heart, Tag, ArrowRight, Trash2 } from 'lucide-react';
-
-const getImageUrl = (path: string) => {
-  if (!path) return '';
-  if (path.startsWith('http') || path.startsWith('data:')) return path;
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-  return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
-};
+import { getImageUrl } from '@/lib/media';
 
 export default function WatchlistPage() {
   const { user, loading: authLoading } = useAuth();

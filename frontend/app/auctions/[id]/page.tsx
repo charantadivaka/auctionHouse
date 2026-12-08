@@ -15,13 +15,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
-
-const getImageUrl = (path: string) => {
-  if (!path) return '';
-  if (path.startsWith('http') || path.startsWith('data:')) return path;
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-  return `${baseUrl}${path.startsWith('/') ? '' : '/'}${path}`;
-};
+import { getImageUrl } from '@/lib/media';
 
 const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
   if (!rawUrl) return null;
