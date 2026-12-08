@@ -10,7 +10,7 @@ import CountdownTimer from '@/components/CountdownTimer';
 import toast from 'react-hot-toast';
 import { formatDistanceToNow } from 'date-fns';
 import {
-  Clock, ArrowLeft, Heart, ShieldCheck, MapPin, Package,
+  Clock, ArrowLeft, Heart, ShieldCheck, MapPin, Package, AlertTriangle, RefreshCw,
   Star, Edit2, Trash2, StopCircle, Send, Video, ChevronLeft, ChevronRight, MessageCircle, X, CreditCard, CheckCircle2, Trophy
 } from 'lucide-react';
 import Link from 'next/link';
@@ -54,34 +54,64 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const typingTimer = useRef<any>(null);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (!user || !auctionId) return;
     let chatSocket: any;
     try {
       chatSocket = socketManager.instance.getChatSocket?.();
     } catch {}
     if (!chatSocket) return;
 
-    chatSocket.emit('joinChatRoom', auctionId);
-    chatSocket.on('chatHistory', (msgs: any[]) => setMessages(msgs));
-    chatSocket.on('newMessage', (msg: any) => setMessages(p => [...p, msg]));
-    chatSocket.on('userTyping', ({ userName, isTyping }: any) => {
-      if (isTyping) {
-        setIsTyping(userName);
-      } else {
-        setIsTyping(null);
-      }
-    });
+    const joinRoom = () => {
+      chatSocket.emit('joinChatRoom', auctionId);
+    };
+
+    const onHistory = (msgs: any[]) => {
+      setChatError(null);
+      setMessages(Array.isArray(msgs) ? msgs : []);
+    };
+    const onNewMessage = (msg: any) => {
+      setChatError(null);
+      setMessages((prev) => (msg?.id && prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    };
+    const onTyping = ({ userName, isTyping: typing }: any) => {
+      setIsTyping(typing ? userName : null);
+    };
+    const onChatError = (payload: { message?: string }) => {
+      setChatError(payload?.message || 'Chat error occurred');
+    };
+    const onAuthError = (payload: { message?: string }) => {
+      setChatError(payload?.message || 'Please log in again to use chat');
+    };
+
+    if (chatSocket.connected) {
+      joinRoom();
+    }
+    chatSocket.on('connect', joinRoom);
+    chatSocket.on('chatHistory', onHistory);
+    chatSocket.on('newMessage', onNewMessage);
+    chatSocket.on('userTyping', onTyping);
+    chatSocket.on('chatError', onChatError);
+    chatSocket.on('authError', onAuthError);
 
     return () => {
+      if (typingTimer.current) {
+        clearTimeout(typingTimer.current);
+        typingTimer.current = null;
+      }
       chatSocket.emit('leaveChatRoom', auctionId);
-      chatSocket.off('chatHistory');
-      chatSocket.off('newMessage');
-      chatSocket.off('userTyping');
+      chatSocket.off('connect', joinRoom);
+      chatSocket.off('chatHistory', onHistory);
+      chatSocket.off('newMessage', onNewMessage);
+      chatSocket.off('userTyping', onTyping);
+      chatSocket.off('chatError', onChatError);
+      chatSocket.off('authError', onAuthError);
     };
-  }, [auctionId]);
+  }, [auctionId, user]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -89,20 +119,32 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
 
   const sendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || !user) return;
+    const trimmed = input.trim();
+    if (!trimmed || !user) return;
+    if (trimmed.length > 1000) {
+      setChatError('Message cannot exceed 1000 characters');
+      return;
+    }
     let chatSocket: any;
     try { chatSocket = socketManager.instance.getChatSocket?.(); } catch {}
-    if (!chatSocket) return;
-    chatSocket.emit('sendMessage', { auctionId, content: input.trim() });
+    if (!chatSocket || !chatSocket.connected) {
+      setChatError('Chat is currently disconnected. Please wait a moment and try again.');
+      return;
+    }
+    setChatError(null);
+    chatSocket.emit('sendMessage', { auctionId, content: trimmed });
     setInput('');
   };
 
   const handleTyping = () => {
+    if (!user) return;
     let chatSocket: any;
     try { chatSocket = socketManager.instance.getChatSocket?.(); } catch {}
-    if (!chatSocket) return;
+    if (!chatSocket || !chatSocket.connected) return;
     chatSocket.emit('typing', { auctionId, isTyping: true });
-    clearTimeout(typingTimer.current);
+    if (typingTimer.current) {
+      clearTimeout(typingTimer.current);
+    }
     typingTimer.current = setTimeout(() => {
       chatSocket.emit('typing', { auctionId, isTyping: false });
     }, 1500);
@@ -111,17 +153,19 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
   return (
     <div className="flex flex-col h-80">
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
-        {messages.length === 0 && (
+        {!user ? (
+          <div className="text-center text-xs text-gray-400 mt-8">Log in to view and participate in live auction chat.</div>
+        ) : messages.length === 0 ? (
           <div className="text-center text-xs text-gray-400 mt-8">No messages yet. Start the conversation!</div>
-        )}
-        {messages.map(msg => {
+        ) : null}
+        {messages.map((msg, idx) => {
           const isOwn = user && msg.sender?.id === user.id;
           return (
-            <div key={msg.id || Math.random()} className={`flex gap-2 ${isOwn ? 'flex-row-reverse' : ''}`}>
+            <div key={msg.id || `msg-${idx}`} className={`flex gap-2 ${isOwn ? 'flex-row-reverse' : ''}`}>
               <img
                 src={msg.sender?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(msg.sender?.name || 'U')}&size=32&background=6366f1&color=fff`}
                 className="w-6 h-6 rounded-full object-cover flex-shrink-0 mt-0.5"
-                alt={msg.sender?.name}
+                alt={msg.sender?.name || 'User'}
               />
               <div className={`max-w-[75%] ${isOwn ? 'items-end' : ''} flex flex-col`}>
                 {!isOwn && <p className="text-[10px] text-gray-400 mb-0.5 ml-1">{msg.sender?.name}</p>}
@@ -137,15 +181,24 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
         )}
         <div ref={bottomRef} />
       </div>
+      {chatError && (
+        <div role="alert" className="mx-2 mb-1 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between gap-2">
+          <span>{chatError}</span>
+          <button type="button" onClick={() => setChatError(null)} className="text-red-500 hover:text-red-700 font-bold" aria-label="Dismiss chat error">
+            ×
+          </button>
+        </div>
+      )}
       {user ? (
         <form onSubmit={sendMessage} className="flex gap-2 p-2 border-t border-gray-100">
           <input
             value={input}
+            maxLength={1000}
             onChange={e => { setInput(e.target.value); handleTyping(); }}
             placeholder="Type a message..."
             className="input-field flex-1 py-2 text-sm"
           />
-          <button type="submit" disabled={!input.trim()} className="btn-primary px-3 py-2 disabled:opacity-50">
+          <button type="submit" disabled={!input.trim()} className="btn-primary px-3 py-2 disabled:opacity-50" aria-label="Send message">
             <Send className="w-4 h-4" />
           </button>
         </form>
@@ -169,6 +222,8 @@ export default function AuctionDetails() {
   const [bidsPage, setBidsPage] = useState(1);
   const [totalBids, setTotalBids] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<'not_found' | 'network' | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [loadingMoreBids, setLoadingMoreBids] = useState(false);
   const [bidAmount, setBidAmount] = useState('');
   const [bidLoading, setBidLoading] = useState(false);
@@ -266,6 +321,7 @@ export default function AuctionDetails() {
   useEffect(() => {
     let active = true;
     const loadInitial = async () => {
+      setFetchError(null);
       try {
         const fetchedAuction = await syncAuctionAndBids();
         if (!active || !fetchedAuction) return;
@@ -282,8 +338,15 @@ export default function AuctionDetails() {
             }).catch(() => {});
           }
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('Failed to load auction', err);
+        if (!active) return;
+        const status = err?.response?.status;
+        if (status === 404 || status === 400) {
+          setFetchError('not_found');
+        } else {
+          setFetchError('network');
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -292,7 +355,7 @@ export default function AuctionDetails() {
     return () => {
       active = false;
     };
-  }, [id, user, syncAuctionAndBids]);
+  }, [id, user, syncAuctionAndBids, reloadKey]);
 
   useEffect(() => {
     if (!id) return;
@@ -504,12 +567,38 @@ export default function AuctionDetails() {
   }
 
   if (!auction) {
+    const isNetworkError = fetchError === 'network';
     return (
       <div className="min-h-screen bg-gray-50">
         <Navbar />
-        <div className="flex flex-col justify-center items-center h-96 gap-4">
-          <h2 className="text-2xl font-bold text-gray-900">Auction not found</h2>
-          <button onClick={() => router.back()} className="btn-secondary">Go back</button>
+        <div className="flex flex-col justify-center items-center h-96 gap-4 px-4 text-center">
+          <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${isNetworkError ? 'bg-amber-100 text-amber-600' : 'bg-gray-100 text-gray-500'}`}>
+            {isNetworkError ? <AlertTriangle className="w-7 h-7" /> : <Package className="w-7 h-7" />}
+          </div>
+          <h2 className="text-2xl font-bold text-gray-900">
+            {isNetworkError ? 'Unable to load auction' : 'Auction not found'}
+          </h2>
+          <p className="text-sm text-gray-500 max-w-md">
+            {isNetworkError
+              ? 'A network or server error occurred while loading this auction. Please try again.'
+              : 'This auction may have been removed or the URL is invalid.'}
+          </p>
+          <div className="flex items-center gap-3">
+            {isNetworkError && (
+              <button
+                onClick={() => {
+                  setLoading(true);
+                  setFetchError(null);
+                  setReloadKey((k) => k + 1);
+                }}
+                className="btn-primary flex items-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" /> Retry
+              </button>
+            )}
+            <Link href="/" className="btn-secondary">Browse auctions</Link>
+            <button onClick={() => router.back()} className="btn-secondary">Go back</button>
+          </div>
         </div>
       </div>
     );
