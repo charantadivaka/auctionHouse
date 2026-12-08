@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
@@ -169,6 +169,7 @@ export default function AuctionDetails() {
   const [bidsPage, setBidsPage] = useState(1);
   const [totalBids, setTotalBids] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMoreBids, setLoadingMoreBids] = useState(false);
   const [bidAmount, setBidAmount] = useState('');
   const [bidLoading, setBidLoading] = useState(false);
   const [error, setError] = useState('');
@@ -185,23 +186,96 @@ export default function AuctionDetails() {
   const [submittingRating, setSubmittingRating] = useState(false);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
 
-  useEffect(() => {
-    const fetch = async () => {
-      try {
-        const [auctionRes, bidsRes] = await Promise.all([
-          api.get(`/auctions/${id}`),
-          api.get(`/bids/auction/${id}?page=1&limit=20`)
-        ]);
-        const fetchedAuction = auctionRes.data;
-        setAuction(fetchedAuction);
-        setBids(bidsRes.data.data || []);
-        setTotalBids(bidsRes.data.total || 0);
+  const knownBidIdsRef = useRef<Set<string>>(new Set());
+  const pendingBidRef = useRef(false);
+  const bidTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentUserIdRef = useRef<string | undefined>(user?.id);
+  currentUserIdRef.current = user?.id;
+
+  const clearPendingBid = useCallback((errorMsg?: string) => {
+    if (bidTimeoutRef.current) {
+      clearTimeout(bidTimeoutRef.current);
+      bidTimeoutRef.current = null;
+    }
+    pendingBidRef.current = false;
+    setBidLoading(false);
+    if (errorMsg) {
+      setError(errorMsg);
+    }
+  }, []);
+
+  const mergeLiveAuction = useCallback((prev: any, incoming: any) => {
+    if (!prev) return incoming;
+    return {
+      ...prev,
+      ...incoming,
+      creator: incoming.creator ?? prev.creator,
+      category: incoming.category !== undefined ? incoming.category : prev.category,
+      ...(incoming.reservePrice !== undefined
+        ? { reservePrice: incoming.reservePrice }
+        : prev.reservePrice !== undefined
+          ? { reservePrice: prev.reservePrice }
+          : {}),
+    };
+  }, []);
+
+  const syncAuctionAndBids = useCallback(async () => {
+    if (!id) return;
+    const [auctionRes, bidsRes] = await Promise.all([
+      api.get(`/auctions/${id}`),
+      api.get(`/bids/auction/${id}?page=1&limit=20`),
+    ]);
+    const fetchedAuction = auctionRes.data;
+    const fetchedBids = bidsRes.data.data || [];
+    knownBidIdsRef.current = new Set(fetchedBids.map((b: any) => b.id));
+    setAuction(fetchedAuction);
+    setBids(fetchedBids);
+    setTotalBids(bidsRes.data.total ?? fetchedAuction.bidsCount ?? fetchedBids.length);
+    setBidsPage(1);
+    return fetchedAuction;
+  }, [id]);
+
+  const applyBidUpdate = useCallback((incomingAuction: any) => {
+    setAuction((prev: any) => mergeLiveAuction(prev, incomingAuction));
+    if (incomingAuction.latestBid) {
+      const latest = incomingAuction.latestBid;
+      const isNew = !knownBidIdsRef.current.has(latest.id);
+      if (isNew) {
+        knownBidIdsRef.current.add(latest.id);
+        setBids((prev) => {
+          if (prev.some((b) => b.id === latest.id)) return prev;
+          return [latest, ...prev];
+        });
+      }
+      if (typeof incomingAuction.bidsCount === 'number') {
+        setTotalBids(incomingAuction.bidsCount);
+      } else if (isNew) {
+        setTotalBids((t) => t + 1);
+      }
+    } else {
+      api.get(`/bids/auction/${id}?page=1&limit=20`).then((r) => {
+        const latestBids = r.data.data || [];
+        knownBidIdsRef.current = new Set(latestBids.map((b: any) => b.id));
+        setBids(latestBids);
+        setTotalBids(r.data.total || 0);
         setBidsPage(1);
+      }).catch(() => {});
+    }
+  }, [id, mergeLiveAuction]);
+
+  useEffect(() => {
+    let active = true;
+    const loadInitial = async () => {
+      try {
+        const fetchedAuction = await syncAuctionAndBids();
+        if (!active || !fetchedAuction) return;
         if (user) {
-          api.get(`/watchlist/check/${id}`).then(r => setIsWatchlisted(r.data.isWatchlisted)).catch(() => {});
+          api.get(`/watchlist/check/${id}`).then((r) => {
+            if (active) setIsWatchlisted(r.data.isWatchlisted);
+          }).catch(() => {});
           if (fetchedAuction.status === 'sold' && fetchedAuction.winnerId === user.id) {
-            api.get(`/ratings/auction/${id}/mine`).then(r => {
-              if (r.data) {
+            api.get(`/ratings/auction/${id}/mine`).then((r) => {
+              if (active && r.data) {
                 setUserRating(r.data);
                 setRatingSubmitted(true);
               }
@@ -211,102 +285,142 @@ export default function AuctionDetails() {
       } catch (err) {
         console.error('Failed to load auction', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
-    fetch();
-  }, [id, user]);
+    loadInitial();
+    return () => {
+      active = false;
+    };
+  }, [id, user, syncAuctionAndBids]);
 
   useEffect(() => {
     if (!id) return;
     const socket = socketManager.getAuctionsSocket();
-    socket.emit('joinAuction', id);
+    let isReconnect = false;
+
+    const handleConnect = () => {
+      socket.emit('joinAuction', id);
+      if (isReconnect) {
+        syncAuctionAndBids().catch(() => {});
+      }
+      isReconnect = true;
+    };
+
+    if (socket.connected) {
+      handleConnect();
+    }
 
     const onBid = (a: any) => {
-      setAuction(a);
-      setError('');
-      setBidAmount('');
-      setBidLoading(false);
-      if (a.latestBid) {
-        setBids((prev) => {
-          if (prev.some((b) => b.id === a.latestBid.id)) return prev;
-          return [a.latestBid, ...prev];
-        });
-        setTotalBids((t) => t + 1);
-      } else {
-        api.get(`/bids/auction/${id}?page=1&limit=20`).then(r => {
-          setBids(r.data.data || []);
-          setTotalBids(r.data.total || 0);
-          setBidsPage(1);
-        }).catch(() => {});
+      applyBidUpdate(a);
+      const isOwnBid =
+        pendingBidRef.current &&
+        (!a.latestBid?.bidder?.id || a.latestBid.bidder.id === currentUserIdRef.current);
+      if (isOwnBid) {
+        clearPendingBid();
+        setError('');
+        setBidAmount('');
       }
     };
     const onEnded = (a: any) => {
-      setAuction(a);
-      setBidLoading(false);
+      setAuction((prev: any) => mergeLiveAuction(prev, a));
+      if (pendingBidRef.current) {
+        clearPendingBid();
+      }
     };
     const onActivated = (a: any) => {
-      setAuction(a);
+      setAuction((prev: any) => mergeLiveAuction(prev, a));
     };
-    const onError = (d: { message: string }) => { setError(d.message); setBidLoading(false); };
+    const onError = (d: { message: string }) => {
+      clearPendingBid(d?.message || 'Failed to place bid');
+    };
+    const onAuthError = (d: { message?: string }) => {
+      if (pendingBidRef.current) {
+        clearPendingBid(d?.message || 'Authentication failed. Please log in again.');
+      }
+    };
+    const onDisconnect = () => {
+      if (pendingBidRef.current) {
+        clearPendingBid('Connection lost while placing bid. Please check bid history before retrying.');
+      }
+    };
 
+    socket.on('connect', handleConnect);
     socket.on('bidPlaced', onBid);
     socket.on('auctionEnded', onEnded);
     socket.on('auctionActivated', onActivated);
     socket.on('bidError', onError);
+    socket.on('authError', onAuthError);
+    socket.on('disconnect', onDisconnect);
 
     return () => {
+      clearPendingBid();
+      socket.off('connect', handleConnect);
       socket.off('bidPlaced', onBid);
       socket.off('auctionEnded', onEnded);
       socket.off('auctionActivated', onActivated);
       socket.off('bidError', onError);
+      socket.off('authError', onAuthError);
+      socket.off('disconnect', onDisconnect);
       socket.emit('leaveAuction', id);
     };
-  }, [id]);
+  }, [id, applyBidUpdate, clearPendingBid, mergeLiveAuction, syncAuctionAndBids]);
 
   const handlePlaceBid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) { router.push('/login'); return; }
+    if (pendingBidRef.current) return;
     const amountNum = Number(bidAmount);
     if (!amountNum || isNaN(amountNum) || amountNum <= 0) {
       setError('Please enter a valid bid amount.');
       return;
     }
     setError('');
+    pendingBidRef.current = true;
     setBidLoading(true);
 
     const socket = socketManager.getAuctionsSocket();
     if (socket?.connected) {
+      bidTimeoutRef.current = setTimeout(() => {
+        if (pendingBidRef.current) {
+          clearPendingBid('Bid request timed out. Please check bid history and try again.');
+        }
+      }, 10000);
       socket.emit('placeBid', { auctionId: id, amount: amountNum });
     } else {
       // REST fallback when WebSocket is disconnected or blocked
       try {
         const res = await api.post(`/auctions/${id}/bid`, { amount: amountNum });
-        setAuction(res.data);
+        applyBidUpdate(res.data);
         setBidAmount('');
-        if (res.data.latestBid) {
-          setBids((prev) => {
-            if (prev.some((b) => b.id === res.data.latestBid.id)) return prev;
-            return [res.data.latestBid, ...prev];
-          });
-          setTotalBids((t) => t + 1);
-        }
+        clearPendingBid();
       } catch (err: any) {
-        setError(err.response?.data?.message || 'Failed to place bid');
-      } finally {
-        setBidLoading(false);
+        clearPendingBid(err.response?.data?.message || 'Failed to place bid');
       }
     }
   };
 
   const loadMoreBids = async () => {
+    if (loadingMoreBids) return;
+    setLoadingMoreBids(true);
     try {
       const nextPage = bidsPage + 1;
       const res = await api.get(`/bids/auction/${id}?page=${nextPage}&limit=20`);
-      setBids(prev => [...prev, ...(res.data.data || [])]);
+      const incoming = res.data.data || [];
+      incoming.forEach((b: any) => knownBidIdsRef.current.add(b.id));
+      setBids((prev) => {
+        const existing = new Set(prev.map((b) => b.id));
+        const uniqueIncoming = incoming.filter((b: any) => !existing.has(b.id));
+        return [...prev, ...uniqueIncoming];
+      });
+      if (typeof res.data.total === 'number') {
+        setTotalBids(res.data.total);
+      }
       setBidsPage(nextPage);
     } catch (err) {
       console.error('Failed to load more bids', err);
+    } finally {
+      setLoadingMoreBids(false);
     }
   };
 
@@ -591,11 +705,12 @@ export default function AuctionDetails() {
                   </ul>
                   {bids.length < totalBids && (
                     <div className="p-3 text-center border-t border-gray-100">
-                      <button 
+                      <button
                         onClick={loadMoreBids}
-                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors bg-indigo-50 hover:bg-indigo-100 px-4 py-2 rounded-full"
+                        disabled={loadingMoreBids}
+                        className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors bg-indigo-50 hover:bg-indigo-100 px-4 py-2 rounded-full disabled:opacity-50"
                       >
-                        Load More Bids
+                        {loadingMoreBids ? 'Loading...' : 'Load More Bids'}
                       </button>
                     </div>
                   )}
