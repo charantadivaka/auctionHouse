@@ -7,6 +7,8 @@ import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { Activity, DollarSign, Package, ShoppingBag, ArrowRight, TrendingUp, PlusCircle, Star, Eye } from 'lucide-react';
 import Link from 'next/link';
+import { getImageUrl } from '@/lib/media';
+import type { Auction, Bid, DashboardStats } from '@/lib/types';
 
 const StatCard = ({ icon: Icon, label, value, color }: { icon: any; label: string; value: any; color: string }) => (
   <div className="card p-6 flex items-center gap-4 hover:shadow-lg hover:-translate-y-0.5 transition-all">
@@ -23,9 +25,9 @@ const StatCard = ({ icon: Icon, label, value, color }: { icon: any; label: strin
 export default function Dashboard() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
-  const [stats, setStats] = useState<any>(null);
-  const [myBids, setMyBids] = useState<any[]>([]);
-  const [myAuctions, setMyAuctions] = useState<any[]>([]);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [myBids, setMyBids] = useState<Bid[]>([]);
+  const [myAuctions, setMyAuctions] = useState<Auction[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -73,7 +75,7 @@ export default function Dashboard() {
         <div className="mb-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <img
-              src={user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=6366f1&color=fff&size=64`}
+              src={(user.avatarUrl && getImageUrl(user.avatarUrl)) || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=6366f1&color=fff&size=64`}
               alt={user.name}
               className="w-14 h-14 rounded-2xl object-cover border-2 border-white shadow-md flex-shrink-0"
             />
@@ -114,30 +116,34 @@ export default function Dashboard() {
               </div>
             ) : (
               <ul className="divide-y divide-gray-100">
-                {myBids.map(bid => (
-                  <li key={bid.id} className="px-6 py-4 flex items-center gap-3 hover:bg-gray-50 transition-colors">
-                    <div className="flex-1 min-w-0">
-                      <Link href={`/auctions/${bid.auction.id}`} className="block font-medium text-gray-900 hover:text-indigo-600 transition-colors text-sm truncate">
-                        {bid.auction.title}
-                      </Link>
-                      <p className="text-xs text-gray-400 mt-0.5 truncate">
-                        ${Number(bid.amount).toFixed(2)} · {new Date(bid.createdAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3 flex-shrink-0">
-                      <span className={`badge ${
-                        bid.auction.status === 'active'
-                          ? 'badge-primary'
-                          : bid.isWinningBid ? 'badge-success' : 'badge-danger'
-                      }`}>
-                        {bid.auction.status === 'active' ? 'Active' : bid.isWinningBid ? 'Won ✓' : 'Lost'}
-                      </span>
-                      <Link href={`/auctions/${bid.auction.id}`} className="text-gray-300 hover:text-indigo-500 transition-colors">
-                        <ArrowRight className="w-4 h-4" />
-                      </Link>
-                    </div>
-                  </li>
-                ))}
+                {myBids.map(bid => {
+                  const auction = bid.auction;
+                  if (!auction) return null;
+                  return (
+                    <li key={bid.id} className="px-6 py-4 flex items-center gap-3 hover:bg-gray-50 transition-colors">
+                      <div className="flex-1 min-w-0">
+                        <Link href={`/auctions/${auction.id}`} className="block font-medium text-gray-900 hover:text-indigo-600 transition-colors text-sm truncate">
+                          {auction.title}
+                        </Link>
+                        <p className="text-xs text-gray-400 mt-0.5 truncate">
+                          ${Number(bid.amount).toFixed(2)} · {new Date(bid.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 flex-shrink-0">
+                        <span className={`badge ${
+                          auction.status === 'active'
+                            ? 'badge-primary'
+                            : bid.isWinningBid ? 'badge-success' : 'badge-danger'
+                        }`}>
+                          {auction.status === 'active' ? 'Active' : bid.isWinningBid ? 'Won ✓' : 'Lost'}
+                        </span>
+                        <Link href={`/auctions/${auction.id}`} aria-label={`View ${auction.title}`} className="text-gray-300 hover:text-indigo-500 transition-colors">
+                          <ArrowRight className="w-4 h-4" />
+                        </Link>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

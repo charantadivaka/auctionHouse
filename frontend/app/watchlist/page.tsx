@@ -11,11 +11,12 @@ import CountdownTimer from '@/components/CountdownTimer';
 import toast from 'react-hot-toast';
 import { Heart, Tag, ArrowRight, Trash2 } from 'lucide-react';
 import { getImageUrl } from '@/lib/media';
+import type { Auction } from '@/lib/types';
 
 export default function WatchlistPage() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<Auction[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -111,11 +112,13 @@ export default function WatchlistPage() {
                       </div>
                     )}
                     <button
+                      type="button"
                       onClick={() => handleRemove(auction.id)}
                       title="Remove from watchlist"
+                      aria-label={`Remove ${auction.title} from watchlist`}
                       className="absolute top-3 right-3 bg-white/90 hover:bg-white text-red-500 p-2 rounded-full shadow-sm transition-colors"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                     {auction.status === 'active' && auction.auctionType !== 'manual' && (
                       <div className="absolute top-3 left-3 bg-white/95 px-2.5 py-1 rounded-full text-xs shadow-sm">

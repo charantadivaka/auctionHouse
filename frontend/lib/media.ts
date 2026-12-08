@@ -1,4 +1,4 @@
-export const getImageUrl = (path: string): string => {
+export const getImageUrl = (path?: string | null): string => {
   if (!path) return '';
   const trimmed = path.trim();
   if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {

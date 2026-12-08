@@ -11,6 +11,7 @@ import { Star, MapPin, Calendar, Users, UserPlus, UserMinus, Edit2, Package, Tag
 import { formatDistanceToNow } from 'date-fns';
 import Image from 'next/image';
 import { getImageUrl } from '@/lib/media';
+import type { Auction, RatingItem, UserProfile } from '@/lib/types';
 
 function StarRating({ stars, size = 'sm' }: { stars: number; size?: 'sm' | 'md' }) {
   const sz = size === 'md' ? 'w-5 h-5' : 'w-4 h-4';
@@ -51,26 +52,35 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div
+      className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-profile-modal-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
       <div className="card w-full max-w-md p-6 animate-fade-in">
-        <h2 className="text-xl font-bold text-gray-900 mb-5">Edit Profile</h2>
-        {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-4">{error}</p>}
+        <h2 id="edit-profile-modal-title" className="text-xl font-bold text-gray-900 mb-5">Edit Profile</h2>
+        {error && <p role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-4">{error}</p>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
-            <input value={form.name} onChange={e => setForm(f => ({...f, name: e.target.value}))} className="input-field" />
+            <label htmlFor="profile-name-input" className="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
+            <input id="profile-name-input" value={form.name} onChange={e => setForm(f => ({...f, name: e.target.value}))} className="input-field" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Bio</label>
-            <textarea value={form.bio} onChange={e => setForm(f => ({...f, bio: e.target.value}))} rows={3} className="input-field resize-none" placeholder="Tell others about yourself..." />
+            <label htmlFor="profile-bio-input" className="block text-sm font-medium text-gray-700 mb-1">Bio</label>
+            <textarea id="profile-bio-input" value={form.bio} onChange={e => setForm(f => ({...f, bio: e.target.value}))} rows={3} className="input-field resize-none" placeholder="Tell others about yourself..." />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Location</label>
-            <input value={form.location} onChange={e => setForm(f => ({...f, location: e.target.value}))} className="input-field" placeholder="e.g. New York, USA" />
+            <label htmlFor="profile-location-input" className="block text-sm font-medium text-gray-700 mb-1">Location</label>
+            <input id="profile-location-input" value={form.location} onChange={e => setForm(f => ({...f, location: e.target.value}))} className="input-field" placeholder="e.g. New York, USA" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Avatar URL</label>
+            <label htmlFor="profile-avatar-input" className="block text-sm font-medium text-gray-700 mb-1">Avatar URL</label>
             <input
+              id="profile-avatar-input"
               value={form.avatarUrl}
               onChange={e => {
                 setPreviewFailed(false);
@@ -107,11 +117,11 @@ export default function Profile() {
   const id = params.id as string;
   const { user: currentUser, refreshUser } = useAuth();
 
-  const [profile, setProfile] = useState<any>(null);
-  const [ratings, setRatings] = useState<any[]>([]);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [ratings, setRatings] = useState<RatingItem[]>([]);
   const [ratingsPage, setRatingsPage] = useState(1);
   const [ratingsTotal, setRatingsTotal] = useState(0);
-  const [auctions, setAuctions] = useState<any[]>([]);
+  const [auctions, setAuctions] = useState<Auction[]>([]);
   const [auctionsPage, setAuctionsPage] = useState(1);
   const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -293,7 +303,7 @@ export default function Profile() {
                   <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                     <StarRating stars={Math.round(Number(profile.sellerRating))} />
                     <span className="text-sm text-gray-500">
-                      {profile.sellerRating > 0 ? `${Number(profile.sellerRating).toFixed(1)} (${profile.totalRatingsCount})` : 'No ratings'}
+                      {Number(profile.sellerRating ?? 0) > 0 ? `${Number(profile.sellerRating).toFixed(1)} (${profile.totalRatingsCount ?? 0})` : 'No ratings'}
                     </span>
                   </div>
                 </div>
@@ -326,10 +336,12 @@ export default function Profile() {
               {profile.location && (
                 <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4 text-gray-400" /> {profile.location}</span>
               )}
-              <span className="flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-gray-400" />
-                Joined {new Date(profile.createdAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-              </span>
+              {profile.createdAt && (
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-gray-400" />
+                  Joined {new Date(profile.createdAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+                </span>
+              )}
               <span className="flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-gray-400" />
                 {profile.followersCount || 0} followers · {profile.followingCount || 0} following
@@ -340,7 +352,7 @@ export default function Profile() {
             <div className="grid grid-cols-3 gap-3">
               {[
                 { label: 'Auctions', value: auctionsTotal },
-                { label: 'Rating', value: profile.sellerRating > 0 ? `${Number(profile.sellerRating).toFixed(1)}★` : 'N/A' },
+                { label: 'Rating', value: Number(profile.sellerRating ?? 0) > 0 ? `${Number(profile.sellerRating).toFixed(1)}★` : 'N/A' },
                 { label: 'Reviews', value: profile.totalRatingsCount || ratingsTotal },
               ].map(s => (
                 <div key={s.label} className="bg-gray-50 rounded-xl p-3 text-center border border-gray-100">

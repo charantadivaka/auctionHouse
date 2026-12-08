@@ -16,6 +16,7 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { getImageUrl } from '@/lib/media';
+import type { Auction, Bid, ChatMessageItem, RatingItem } from '@/lib/types';
 
 const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
   if (!rawUrl) return null;
@@ -51,7 +52,7 @@ const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
 };
 
 function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
-  const [messages, setMessages] = useState<any[]>([]);
+  const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -217,8 +218,8 @@ export default function AuctionDetails() {
   const router = useRouter();
   const { user } = useAuth();
 
-  const [auction, setAuction] = useState<any>(null);
-  const [bids, setBids] = useState<any[]>([]);
+  const [auction, setAuction] = useState<Auction | null>(null);
+  const [bids, setBids] = useState<Bid[]>([]);
   const [bidsPage, setBidsPage] = useState(1);
   const [totalBids, setTotalBids] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -235,7 +236,7 @@ export default function AuctionDetails() {
   const [showChat, setShowChat] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [paymentLoading, setPaymentLoading] = useState(false);
-  const [userRating, setUserRating] = useState<any>(null);
+  const [userRating, setUserRating] = useState<RatingItem | null>(null);
   const [ratingStars, setRatingStars] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
   const [submittingRating, setSubmittingRating] = useState(false);
@@ -615,13 +616,21 @@ export default function AuctionDetails() {
 
       {/* Delete confirm modal */}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 animate-fade-in">
+        <div
+          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4 animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-auction-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setShowDeleteConfirm(false);
+          }}
+        >
           <div className="card p-6 w-full max-w-sm">
-            <h3 className="text-lg font-bold text-gray-900 mb-2">Delete Auction</h3>
+            <h3 id="delete-auction-modal-title" className="text-lg font-bold text-gray-900 mb-2">Delete Auction</h3>
             <p className="text-sm text-gray-500 mb-5">Are you sure? This will permanently delete this auction and all its bids. This cannot be undone.</p>
             <div className="flex gap-3">
-              <button onClick={() => setShowDeleteConfirm(false)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={handleDelete} disabled={deletingAuction} className="flex-1 btn-primary bg-red-600 hover:bg-red-700 shadow-red-200">
+              <button type="button" onClick={() => setShowDeleteConfirm(false)} className="btn-secondary flex-1">Cancel</button>
+              <button type="button" onClick={handleDelete} disabled={deletingAuction} className="flex-1 btn-primary bg-red-600 hover:bg-red-700 shadow-red-200">
                 {deletingAuction ? 'Deleting...' : 'Delete'}
               </button>
             </div>
@@ -652,15 +661,22 @@ export default function AuctionDetails() {
                   </div>
                   {images.length > 1 && (
                     <>
-                      <button onClick={() => setActiveImageIdx(i => Math.max(0, i - 1))} disabled={activeImageIdx === 0} className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 rounded-full shadow flex items-center justify-center disabled:opacity-30 hover:bg-white transition-all">
-                        <ChevronLeft className="w-4 h-4 text-gray-700" />
+                      <button type="button" aria-label="Previous image" onClick={() => setActiveImageIdx(i => Math.max(0, i - 1))} disabled={activeImageIdx === 0} className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 rounded-full shadow flex items-center justify-center disabled:opacity-30 hover:bg-white transition-all">
+                        <ChevronLeft className="w-4 h-4 text-gray-700" aria-hidden="true" />
                       </button>
-                      <button onClick={() => setActiveImageIdx(i => Math.min(images.length - 1, i + 1))} disabled={activeImageIdx === images.length - 1} className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 rounded-full shadow flex items-center justify-center disabled:opacity-30 hover:bg-white transition-all">
-                        <ChevronRight className="w-4 h-4 text-gray-700" />
+                      <button type="button" aria-label="Next image" onClick={() => setActiveImageIdx(i => Math.min(images.length - 1, i + 1))} disabled={activeImageIdx === images.length - 1} className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 bg-white/90 rounded-full shadow flex items-center justify-center disabled:opacity-30 hover:bg-white transition-all">
+                        <ChevronRight className="w-4 h-4 text-gray-700" aria-hidden="true" />
                       </button>
                       <div className="flex gap-1.5 p-3 overflow-x-auto bg-gray-50 border-t border-gray-100">
                         {images.map((img: string, i: number) => (
-                          <button key={i} onClick={() => setActiveImageIdx(i)} className={`relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${i === activeImageIdx ? 'border-indigo-500' : 'border-transparent opacity-60 hover:opacity-100'}`}>
+                          <button
+                            key={i}
+                            type="button"
+                            aria-label={`View image ${i + 1}`}
+                            aria-current={i === activeImageIdx ? 'true' : undefined}
+                            onClick={() => setActiveImageIdx(i)}
+                            className={`relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${i === activeImageIdx ? 'border-indigo-500' : 'border-transparent opacity-60 hover:opacity-100'}`}
+                          >
                             <Image src={getImageUrl(img)} alt="" fill className="object-cover" sizes="56px" />
                           </button>
                         ))}
@@ -757,7 +773,7 @@ export default function AuctionDetails() {
                       <img src={auction.creator.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(auction.creator.name)}&size=20&background=6366f1&color=fff`} className="w-5 h-5 rounded-full object-cover" alt="" />
                       <span className="text-sm font-medium">{auction.creator.name}</span>
                     </Link>
-                    {auction.creator.sellerRating > 0 && (
+                    {Number(auction.creator.sellerRating ?? 0) > 0 && (
                       <div className="flex items-center gap-1 text-yellow-500">
                         <Star className="w-3.5 h-3.5 fill-current" />
                         <span className="text-xs font-medium">{Number(auction.creator.sellerRating).toFixed(1)}</span>
@@ -810,13 +826,15 @@ export default function AuctionDetails() {
             {/* Chat Panel */}
             <div className="card overflow-hidden">
               <button
+                type="button"
+                aria-expanded={showChat}
                 onClick={() => setShowChat(v => !v)}
                 className="w-full px-6 py-4 flex items-center justify-between hover:bg-gray-50 transition-colors"
               >
                 <span className="font-bold text-gray-900 flex items-center gap-2">
-                  <MessageCircle className="w-4 h-4 text-indigo-500" /> Auction Chat
+                  <MessageCircle className="w-4 h-4 text-indigo-500" aria-hidden="true" /> Auction Chat
                 </span>
-                {showChat ? <X className="w-4 h-4 text-gray-400" /> : <ChevronRight className="w-4 h-4 text-gray-400" />}
+                {showChat ? <X className="w-4 h-4 text-gray-400" aria-hidden="true" /> : <ChevronRight className="w-4 h-4 text-gray-400" aria-hidden="true" />}
               </button>
               {showChat && (
                 <div className="border-t border-gray-100">
@@ -930,10 +948,13 @@ export default function AuctionDetails() {
                             <button
                               key={s}
                               type="button"
+                              aria-label={`Rate ${s} star${s > 1 ? 's' : ''}`}
+                              aria-pressed={s <= ratingStars}
                               onClick={() => setRatingStars(s)}
                               className="p-0.5 hover:scale-110 transition-transform"
                             >
                               <Star
+                                aria-hidden="true"
                                 className={`w-4 h-4 ${
                                   s <= ratingStars
                                     ? 'fill-yellow-400 text-yellow-400'
@@ -972,15 +993,16 @@ export default function AuctionDetails() {
                 return (
                   <form onSubmit={handlePlaceBid} className="space-y-3">
                     {error && (
-                      <div className="bg-red-50 border border-red-200 text-red-600 text-xs px-3 py-2 rounded-lg flex items-start gap-1.5">
+                      <div role="alert" className="bg-red-50 border border-red-200 text-red-600 text-xs px-3 py-2 rounded-lg flex items-start gap-1.5">
                         {error}
                       </div>
                     )}
                     <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1.5">Your bid ($)</label>
+                      <label htmlFor="bid-amount-input" className="block text-xs font-medium text-gray-700 mb-1.5">Your bid ($)</label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">$</span>
                         <input
+                          id="bid-amount-input"
                           type="number"
                           min={minBidAmount.toFixed(2)}
                           step="0.01"

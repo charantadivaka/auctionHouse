@@ -9,6 +9,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { Bell, CheckCheck, Gavel, Trophy, Zap, Info, ArrowRight, BellOff } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import type { NotificationItem } from '@/lib/types';
 
 const TYPE_CONFIG: Record<string, { icon: any; color: string; bg: string }> = {
   outbid:        { icon: Zap,       color: 'text-amber-600', bg: 'bg-amber-100' },
@@ -22,7 +23,7 @@ const TYPE_CONFIG: Record<string, { icon: any; color: string; bg: string }> = {
 export default function NotificationsPage() {
   const { user, loading: authLoading, unreadCount, clearUnread, refreshUnread } = useAuth();
   const router = useRouter();
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -173,6 +174,15 @@ export default function NotificationsPage() {
                 return (
                   <div
                     key={notif.id}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (!notif.isRead) markOneRead(notif.id);
+                        if (notif.relatedAuctionId) router.push(`/auctions/${notif.relatedAuctionId}`);
+                      }
+                    }}
                     className={`card p-4 flex items-start gap-3 transition-all hover:shadow-md cursor-pointer group ${!notif.isRead ? 'border-l-4 border-indigo-400' : ''}`}
                     onClick={() => {
                       if (!notif.isRead) markOneRead(notif.id);

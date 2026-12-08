@@ -1,50 +1,36 @@
 "use client";
 
-import { useState, useEffect } from 'react';
 import { Clock, Zap } from 'lucide-react';
+import { useSharedNow } from '@/lib/clock';
 
-export default function CountdownTimer({ 
-  endTime, 
+export default function CountdownTimer({
+  endTime,
   className = '',
-  iconClassName = '' 
-}: { 
-  endTime: string | Date, 
-  className?: string,
-  iconClassName?: string
+  iconClassName = '',
+}: {
+  endTime: string | Date;
+  className?: string;
+  iconClassName?: string;
 }) {
-  const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number } | null>(null);
-  const [isEnded, setIsEnded] = useState(false);
+  const now = useSharedNow();
 
-  useEffect(() => {
-    if (!endTime) return;
-    
-    const end = new Date(endTime).getTime();
+  if (!endTime || now === 0) {
+    return (
+      <span className={`flex items-center gap-1 opacity-50 ${className}`}>
+        <Clock className={`w-3 h-3 ${iconClassName}`} aria-hidden="true" /> ...
+      </span>
+    );
+  }
 
-    const updateTimer = () => {
-      const now = new Date().getTime();
-      const distance = end - now;
+  const endDate = new Date(endTime);
+  const endMs = endDate.getTime();
+  if (isNaN(endMs)) {
+    return null;
+  }
 
-      if (distance < 0) {
-        setIsEnded(true);
-        setTimeLeft(null);
-        return;
-      }
+  const distance = endMs - now;
 
-      setIsEnded(false);
-      setTimeLeft({
-        days: Math.floor(distance / (1000 * 60 * 60 * 24)),
-        hours: Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
-        minutes: Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60)),
-        seconds: Math.floor((distance % (1000 * 60)) / 1000),
-      });
-    };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
-  }, [endTime]);
-
-  if (isEnded) {
+  if (distance < 0) {
     return (
       <span className={`flex items-center gap-1 font-bold text-gray-500 ${className}`}>
         Closed
@@ -52,34 +38,40 @@ export default function CountdownTimer({
     );
   }
 
-  if (!timeLeft) {
+  const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+  const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+  const format = (num: number) => num.toString().padStart(2, '0');
+  const isEndingSoon = days === 0 && hours === 0 && minutes < 60;
+  const isoString = endDate.toISOString();
+
+  if (days > 0) {
     return (
-      <span className={`flex items-center gap-1 opacity-50 ${className}`}>
-        <Clock className={`w-3 h-3 ${iconClassName}`} /> ...
-      </span>
+      <time
+        dateTime={isoString}
+        aria-label={`${days} days ${hours} hours remaining`}
+        className={`flex items-center gap-1 font-semibold text-gray-700 ${className}`}
+      >
+        <Clock className={`w-3 h-3 text-indigo-500 ${iconClassName}`} aria-hidden="true" />
+        {days}d {format(hours)}h
+      </time>
     );
   }
 
-  const format = (num: number) => num.toString().padStart(2, '0');
-  const isEndingSoon = timeLeft.days === 0 && timeLeft.hours === 0 && timeLeft.minutes < 60;
-
-  if (timeLeft.days > 0) {
-     return (
-       <span className={`flex items-center gap-1 font-semibold text-gray-700 ${className}`}>
-         <Clock className={`w-3 h-3 text-indigo-500 ${iconClassName}`} />
-         {timeLeft.days}d {format(timeLeft.hours)}h
-       </span>
-     );
-  }
-
   return (
-    <span className={`flex items-center gap-1 tabular-nums font-semibold ${isEndingSoon ? 'text-red-600 animate-pulse' : 'text-gray-700'} ${className}`}>
+    <time
+      dateTime={isoString}
+      aria-label={`${hours} hours ${minutes} minutes ${seconds} seconds remaining`}
+      className={`flex items-center gap-1 tabular-nums font-semibold ${isEndingSoon ? 'text-red-600 animate-pulse' : 'text-gray-700'} ${className}`}
+    >
       {isEndingSoon ? (
-        <Zap className={`w-3 h-3 text-red-500 ${iconClassName}`} />
+        <Zap className={`w-3 h-3 text-red-500 ${iconClassName}`} aria-hidden="true" />
       ) : (
-        <Clock className={`w-3 h-3 text-indigo-500 ${iconClassName}`} />
+        <Clock className={`w-3 h-3 text-indigo-500 ${iconClassName}`} aria-hidden="true" />
       )}
-      {format(timeLeft.hours)}:{format(timeLeft.minutes)}:{format(timeLeft.seconds)}
-    </span>
+      {format(hours)}:{format(minutes)}:{format(seconds)}
+    </time>
   );
 }

@@ -10,6 +10,8 @@ import { useSearchParams } from 'next/navigation';
 import CountdownTimer from '@/components/CountdownTimer';
 import { socketManager } from '@/lib/socket';
 import { getImageUrl } from '@/lib/media';
+import { useSharedNow } from '@/lib/clock';
+import type { Auction } from '@/lib/types';
 import toast from 'react-hot-toast';
 
 const CONDITIONS: Record<string, string> = {
@@ -23,8 +25,12 @@ const isNextImageSafe = (url: string) => {
   return false;
 };
 
-function AuctionCard({ auction }: { auction: any }) {
-  const isEndingSoon = auction.endTime && (new Date(auction.endTime).getTime() - Date.now()) < 3600000;
+function AuctionCard({ auction }: { auction: Auction }) {
+  const now = useSharedNow();
+  const isEndingSoon =
+    now > 0 &&
+    Boolean(auction.endTime) &&
+    new Date(auction.endTime).getTime() - now < 3600000;
   const imageSrc = auction.images?.length > 0 ? getImageUrl(auction.images[0]) : '';
 
   return (

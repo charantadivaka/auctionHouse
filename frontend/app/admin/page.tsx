@@ -9,6 +9,7 @@ import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle
 import Link from 'next/link';
 import { getImageUrl } from '@/lib/media';
 import toast from 'react-hot-toast';
+import type { AdminStats, Auction, UserProfile } from '@/lib/types';
 
 type Tab = 'stats' | 'users' | 'auctions';
 
@@ -28,12 +29,12 @@ export default function AdminDashboard() {
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('users');
-  const [stats, setStats] = useState<any>(null);
-  const [users, setUsers] = useState<any[]>([]);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [usersPage, setUsersPage] = useState(1);
   const [usersTotal, setUsersTotal] = useState(0);
   const [usersTotalPages, setUsersTotalPages] = useState(1);
-  const [auctions, setAuctions] = useState<any[]>([]);
+  const [auctions, setAuctions] = useState<Auction[]>([]);
   const [auctionsPage, setAuctionsPage] = useState(1);
   const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [auctionsTotalPages, setAuctionsTotalPages] = useState(1);
@@ -166,10 +167,11 @@ export default function AdminDashboard() {
             <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
               <h2 className="font-bold text-gray-900">Users ({usersTotal})</h2>
               <div className="relative w-64">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
                 <input
                   type="text"
                   placeholder="Search users..."
+                  aria-label="Search users"
                   value={userSearch}
                   onChange={e => setUserSearch(e.target.value)}
                   className="input-field pl-9 py-2 text-sm"
@@ -205,7 +207,9 @@ export default function AdminDashboard() {
                           {u.isActive ? '● Active' : '○ Banned'}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-sm text-gray-500">{new Date(u.createdAt).toLocaleDateString()}</td>
+                      <td className="px-6 py-4 text-sm text-gray-500">
+                        {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : '—'}
+                      </td>
                       <td className="px-6 py-4">
                         {u.role !== 'admin' && (
                           <button
