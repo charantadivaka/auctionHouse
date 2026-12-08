@@ -9,7 +9,9 @@ import {
   UseGuards,
   Query,
   ParseUUIDPipe,
+  Req,
 } from '@nestjs/common';
+import { Request } from 'express';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -90,8 +92,9 @@ export class AuctionsController {
   async findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: User | null,
+    @Req() req: Request,
   ): Promise<Auction> {
-    return this.auctionsService.findOne(id, user?.id);
+    return this.auctionsService.findOne(id, user?.id, req.ip);
   }
 
   @ApiBearerAuth('JWT')

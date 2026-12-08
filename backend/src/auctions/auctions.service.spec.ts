@@ -103,6 +103,10 @@ describe('AuctionsService', () => {
     server: { to: jest.fn().mockReturnThis(), emit: jest.fn() },
   };
 
+  const redis = {
+    set: jest.fn().mockResolvedValue('OK'),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
@@ -114,6 +118,7 @@ describe('AuctionsService', () => {
         { provide: getQueueToken('auctions'), useValue: queue },
         { provide: NotificationsService, useValue: notificationsService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
+        { provide: 'REDIS_CLIENT', useValue: redis },
       ],
     }).compile();
 
@@ -151,8 +156,33 @@ describe('AuctionsService', () => {
       const auction = makeAuction();
       repo.findOne.mockResolvedValue(auction);
       repo.increment.mockResolvedValue(undefined);
-      await service.findOne(auction.id);
+      await service.findOne(auction.id, 'viewer-1', '127.0.0.1');
       expect(repo.increment).toHaveBeenCalledWith({ id: auction.id }, 'viewCount', 1);
+    });
+
+    it('should deduplicate repeated views for the same viewer via Redis', async () => {
+      const auction = makeAuction();
+      repo.findOne.mockResolvedValue(auction);
+      redis.set.mockResolvedValueOnce(null);
+
+      await service.findOne(auction.id, 'viewer-1', '127.0.0.1');
+      expect(redis.set).toHaveBeenCalledWith(
+        `auction:view:${auction.id}:user:viewer-1`,
+        '1',
+        'EX',
+        1800,
+        'NX',
+      );
+      expect(repo.increment).not.toHaveBeenCalled();
+    });
+
+    it('findOneInternal() should not mutate creator entity fields', async () => {
+      const creatorObj = { id: 'seller-1', name: 'Seller', email: 'secret@example.com' };
+      const auction = makeAuction({ creator: creatorObj as any });
+      repo.findOne.mockResolvedValue(auction);
+
+      const internal = await service.findOneInternal(auction.id);
+      expect((internal.creator as any).email).toBe('secret@example.com');
     });
   });
 
@@ -218,7 +248,9 @@ describe('AuctionsService', () => {
       const result = await service.markAsPaid('auction-1', 'winner-1');
       expect(qr.manager.findOne).toHaveBeenCalledWith(
         Auction,
-        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+        expect.objectContaining({
+          lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        }),
       );
       expect(result.paymentStatus).toBe(PaymentStatus.PAID);
       expect(qr.commitTransaction).toHaveBeenCalled();

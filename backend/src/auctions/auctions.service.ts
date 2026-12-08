@@ -4,9 +4,12 @@ import {
   BadRequestException,
   ForbiddenException,
   Logger,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Brackets } from 'typeorm';
+import type { Redis } from 'ioredis';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { Bid } from '../bids/bid.entity';
 import { User } from '../users/user.entity';
@@ -29,6 +32,7 @@ export class AuctionsService {
     @InjectQueue('auctions') private auctionsQueue: Queue,
     private notificationsService: NotificationsService,
     private notificationsGateway: NotificationsGateway,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   private toCents(value: number | string): number {
@@ -238,7 +242,7 @@ export class AuctionsService {
     };
   }
 
-  // Internal fetch — no side effects. Use for service-to-service calls.
+  // Internal fetch — no side effects or entity mutations. Use for service-to-service calls.
   async findOneInternal(id: string): Promise<Auction> {
     const auction = await this.auctionsRepository.findOne({
       where: { id },
@@ -246,9 +250,6 @@ export class AuctionsService {
     });
     if (!auction) {
       throw new NotFoundException(`Auction with id "${id}" not found`);
-    }
-    if (auction.creator) {
-      auction.creator = this.sanitizeCreator(auction.creator) as any;
     }
     return auction;
   }
@@ -258,14 +259,23 @@ export class AuctionsService {
     return this.sanitizeAuction(auction, viewerId);
   }
 
-  // Public fetch — increments viewCount. Use only for user-facing GET requests.
-  async findOne(id: string, viewerId?: string): Promise<Auction> {
+  // Public fetch — increments viewCount (deduplicated per viewer/IP via Redis). Use only for user-facing GET requests.
+  async findOne(id: string, viewerId?: string, viewerIp?: string): Promise<Auction> {
     const auction = await this.findOneInternal(id);
 
     // Increment view count only if viewer is not the creator
-    if (!viewerId || viewerId !== auction.creator.id) {
-      await this.auctionsRepository.increment({ id }, 'viewCount', 1);
-      auction.viewCount += 1; // reflect in returned object
+    if (!viewerId || viewerId !== auction.creator?.id) {
+      let shouldIncrement = true;
+      const viewerKey = viewerId ? `user:${viewerId}` : viewerIp ? `ip:${viewerIp}` : null;
+      if (this.redis && viewerKey) {
+        const dedupKey = `auction:view:${id}:${viewerKey}`;
+        const setResult = await this.redis.set(dedupKey, '1', 'EX', 1800, 'NX').catch(() => 'OK');
+        shouldIncrement = setResult === 'OK';
+      }
+      if (shouldIncrement) {
+        await this.auctionsRepository.increment({ id }, 'viewCount', 1);
+        auction.viewCount += 1; // reflect in returned object
+      }
     }
 
     return this.sanitizeAuction(auction, viewerId);
@@ -485,8 +495,8 @@ export class AuctionsService {
       // BUG FIX: Prevent N+1 memory exhaustion by avoiding fetching all bids
       const auction = await queryRunner.manager.findOne(Auction, {
         where: { id: auctionId },
-        lock: { mode: 'pessimistic_write' },
-        relations: ['creator'],
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator', 'category'],
       });
 
       if (!auction) throw new NotFoundException('Auction not found');
@@ -634,8 +644,8 @@ export class AuctionsService {
     try {
       const auction = await queryRunner.manager.findOne(Auction, {
         where: { id: auctionId },
-        lock: { mode: 'pessimistic_write' },
-        relations: ['creator'],
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator', 'category'],
       });
 
       if (!auction) throw new NotFoundException('Auction not found');
@@ -833,7 +843,7 @@ export class AuctionsService {
     try {
       const auction = await queryRunner.manager.findOne(Auction, {
         where: { id: auctionId },
-        lock: { mode: 'pessimistic_write' },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
         relations: ['creator', 'category'],
       });
 
