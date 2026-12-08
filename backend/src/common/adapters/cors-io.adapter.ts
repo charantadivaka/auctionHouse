@@ -4,10 +4,11 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
 import { Server, ServerOptions } from 'socket.io';
+import { createCorsOriginValidator, parseAllowedOrigins } from '../utils/cors.util';
 
 export class CorsIoAdapter extends IoAdapter {
   private readonly logger = new Logger(CorsIoAdapter.name);
-  private readonly frontendUrl: string;
+  private readonly allowedOrigins: string[];
   private readonly configService: ConfigService;
   private adapterConstructor: ReturnType<typeof createAdapter> | null = null;
   private pubClient: Redis | null = null;
@@ -16,7 +17,10 @@ export class CorsIoAdapter extends IoAdapter {
   constructor(app: INestApplicationContext) {
     super(app);
     this.configService = app.get(ConfigService);
-    this.frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+    this.allowedOrigins = parseAllowedOrigins(
+      this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+      this.configService.get<string>('CORS_ORIGINS'),
+    );
   }
 
   async connectToRedis(): Promise<void> {
@@ -56,7 +60,7 @@ export class CorsIoAdapter extends IoAdapter {
     const serverOptions = {
       ...(options ?? {}),
       cors: {
-        origin: this.frontendUrl,
+        origin: createCorsOriginValidator(this.allowedOrigins),
         credentials: true,
       },
     } as ServerOptions;

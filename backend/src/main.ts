@@ -4,6 +4,8 @@ import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CategoriesService } from './categories/categories.service';
 import { CorsIoAdapter } from './common/adapters/cors-io.adapter';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { createCorsOriginValidator, parseAllowedOrigins } from './common/utils/cors.util';
 import helmet from 'helmet';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
@@ -27,13 +29,19 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  app.useGlobalFilters(new AllExceptionsFilter());
 
   const configService = app.get(ConfigService);
-  const frontendUrl = configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
+  const allowedOrigins = parseAllowedOrigins(
+    configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
+    configService.get<string>('CORS_ORIGINS'),
+  );
 
   app.enableCors({
-    origin: frontendUrl,
+    origin: createCorsOriginValidator(allowedOrigins),
     credentials: true,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
   });
 
   // Configure Socket.IO CORS & Redis Pub/Sub adapter dynamically after ConfigModule loads .env
