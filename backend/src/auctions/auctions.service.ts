@@ -31,6 +31,10 @@ export class AuctionsService {
     private notificationsGateway: NotificationsGateway,
   ) {}
 
+  private toCents(value: number | string): number {
+    return Math.round(Number(value) * 100);
+  }
+
   async create(createAuctionDto: CreateAuctionDto, creatorId: string): Promise<Auction> {
     const auctionType = createAuctionDto.auctionType ?? AuctionType.TIMED;
     if (auctionType === AuctionType.TIMED && !createAuctionDto.endTime) {
@@ -281,15 +285,20 @@ export class AuctionsService {
       .getRepository(Bid)
       .count({ where: { auction: { id } } });
     if (bidsCount > 0) {
-      if (
-        updateDto.reservePrice !== undefined &&
-        Number(updateDto.reservePrice) !== Number(auction.reservePrice)
-      ) {
-        throw new BadRequestException('Cannot change reserve price after bids have been placed');
+      if (updateDto.reservePrice !== undefined) {
+        const prevReserve =
+          auction.reservePrice !== null && auction.reservePrice !== undefined
+            ? this.toCents(auction.reservePrice)
+            : null;
+        const nextReserve =
+          updateDto.reservePrice !== null ? this.toCents(updateDto.reservePrice) : null;
+        if (prevReserve !== nextReserve) {
+          throw new BadRequestException('Cannot change reserve price after bids have been placed');
+        }
       }
       if (
         updateDto.minBidIncrement !== undefined &&
-        Number(updateDto.minBidIncrement) !== Number(auction.minBidIncrement)
+        this.toCents(updateDto.minBidIncrement) !== this.toCents(auction.minBidIncrement)
       ) {
         throw new BadRequestException(
           'Cannot change minimum bid increment after bids have been placed',
@@ -494,14 +503,17 @@ export class AuctionsService {
         relations: ['bidder'],
       });
 
-      const currentPriceNum = Number(auction.currentPrice);
-      const minBid =
-        currentPriceNum === Number(auction.startingPrice) && !highestBid
-          ? currentPriceNum
-          : currentPriceNum + Number(auction.minBidIncrement);
+      const amountCents = this.toCents(amount);
+      const currentPriceCents = this.toCents(auction.currentPrice);
+      const startingPriceCents = this.toCents(auction.startingPrice);
+      const incrementCents = this.toCents(auction.minBidIncrement);
+      const minBidCents =
+        currentPriceCents === startingPriceCents && !highestBid
+          ? currentPriceCents
+          : currentPriceCents + incrementCents;
 
-      if (amount < minBid) {
-        throw new BadRequestException(`Bid must be at least $${minBid.toFixed(2)}`);
+      if (amountCents < minBidCents) {
+        throw new BadRequestException(`Bid must be at least $${(minBidCents / 100).toFixed(2)}`);
       }
 
       // Check for outbid
@@ -509,7 +521,8 @@ export class AuctionsService {
         outbidUserId = highestBid.bidder.id;
       }
 
-      const reserveMet = auction.reservePrice ? amount >= Number(auction.reservePrice) : true;
+      const hasReserve = auction.reservePrice !== null && auction.reservePrice !== undefined;
+      const reserveMet = hasReserve ? amountCents >= this.toCents(auction.reservePrice!) : true;
       auction.isReserveMet = reserveMet;
 
       const bid = queryRunner.manager.create(Bid, {
@@ -653,7 +666,8 @@ export class AuctionsService {
       });
 
       if (highestBid) {
-        if (auction.reservePrice && Number(highestBid.amount) < Number(auction.reservePrice)) {
+        const hasReserve = auction.reservePrice !== null && auction.reservePrice !== undefined;
+        if (hasReserve && this.toCents(highestBid.amount) < this.toCents(auction.reservePrice!)) {
           auction.status = AuctionStatus.CANCELLED;
         } else {
           auction.status = AuctionStatus.SOLD;

@@ -428,4 +428,79 @@ describe('AuctionsService', () => {
       );
     });
   });
+
+  describe('Integer-cents currency math', () => {
+    it('should accept exact 0.10 + 0.20 = 0.30 minimum bid without IEEE-754 rounding errors', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        startingPrice: '0.10' as any,
+        currentPrice: '0.10' as any,
+        minBidIncrement: '0.20' as any,
+      });
+      const existingBid = {
+        id: 'bid-0',
+        amount: '0.10',
+        bidder: { id: 'other-bidder' },
+      };
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({
+              id: 'bidder-1',
+              name: 'Bidder',
+              avatarUrl: null,
+              isActive: true,
+            })
+            .mockResolvedValueOnce(auction)
+            .mockResolvedValueOnce(existingBid),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(auction);
+
+      const res: any = await service.placeBid('auction-1', 'bidder-1', 0.3);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(res.currentPrice).toBe(0.3);
+    });
+
+    it('should cancel auction in endAuction() when highest bid is 1 cent below reservePrice', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        reservePrice: '100.00' as any,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce(auction)
+            .mockResolvedValueOnce({
+              id: 'bid-1',
+              amount: '99.99',
+              bidder: { id: 'bidder-1' },
+            }),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const res = await service.endAuction('auction-1', { force: true });
+      expect(res?.status).toBe(AuctionStatus.CANCELLED);
+    });
+  });
 });
