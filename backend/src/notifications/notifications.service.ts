@@ -14,13 +14,13 @@ export class NotificationsService {
     userId: string,
     type: NotificationType,
     message: string,
-    relatedAuctionId?: string,
+    relatedAuctionId?: string | null,
   ): Promise<Notification> {
     const notification = this.notificationsRepository.create({
       user: { id: userId },
       type,
       message,
-      relatedAuctionId,
+      relatedAuctionId: relatedAuctionId || null,
     });
     return this.notificationsRepository.save(notification);
   }

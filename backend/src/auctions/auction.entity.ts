@@ -7,6 +7,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   Index,
+  JoinColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Bid } from '../bids/bid.entity';
@@ -122,8 +123,13 @@ export class Auction {
   @OneToMany(() => WatchlistItem, (item) => item.auction)
   watchlistItems: WatchlistItem[];
 
-  @Column({ nullable: true })
-  winnerId: string;
+  @ManyToOne(() => User, { nullable: true, eager: false, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'winnerId' })
+  winner: User | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  @Index('idx_auction_winner_id')
+  winnerId: string | null;
 
   @Column({ default: 0 })
   viewCount: number;

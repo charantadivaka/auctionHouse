@@ -5,8 +5,10 @@ import {
   ManyToOne,
   CreateDateColumn,
   Index,
+  JoinColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
+import { Auction } from '../auctions/auction.entity';
 
 export enum NotificationType {
   OUTBID = 'outbid',
@@ -33,8 +35,13 @@ export class Notification {
   @Column()
   message: string;
 
-  @Column({ nullable: true })
-  relatedAuctionId: string;
+  @ManyToOne(() => Auction, { nullable: true, eager: false, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'relatedAuctionId' })
+  relatedAuction: Auction | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  @Index('idx_notification_related_auction_id')
+  relatedAuctionId: string | null;
 
   @Column({ default: false })
   isRead: boolean;
