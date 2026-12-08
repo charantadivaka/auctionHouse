@@ -16,6 +16,7 @@ import { AuctionsService } from './auctions.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
+import { Auction } from './auction.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
 import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
 
@@ -34,6 +35,8 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly configService: ConfigService,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @InjectRepository(Auction)
+    private readonly auctionsRepository: Repository<Auction>,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
@@ -69,9 +72,21 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   @SubscribeMessage('joinAuction')
-  handleJoinAuction(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
-    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) return;
-    client.join(`auction-${auctionId}`);
+  async handleJoinAuction(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
+    if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) {
+      client.emit('bidError', { message: 'Invalid auction ID' });
+      return;
+    }
+    try {
+      const exists = await this.auctionsRepository.existsBy({ id: auctionId });
+      if (!exists) {
+        client.emit('bidError', { message: 'Auction not found' });
+        return;
+      }
+      client.join(`auction-${auctionId}`);
+    } catch {
+      client.emit('bidError', { message: 'Failed to join auction room' });
+    }
   }
 
   @SubscribeMessage('leaveAuction')

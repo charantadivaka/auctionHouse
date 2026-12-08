@@ -5,24 +5,33 @@ import { ConfigService } from '@nestjs/config';
 import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
+import { Auction } from '../auctions/auction.entity';
 
 describe('ChatGateway (WS auth)', () => {
   let gateway: ChatGateway;
   let jwtService: { verify: jest.Mock };
   let usersRepo: { findOne: jest.Mock };
+  let auctionsRepo: { existsBy: jest.Mock };
+  let chatService: { getMessages: jest.Mock; saveMessage: jest.Mock };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     jwtService = { verify: jest.fn() };
     usersRepo = { findOne: jest.fn() };
+    auctionsRepo = { existsBy: jest.fn().mockResolvedValue(true) };
+    chatService = {
+      getMessages: jest.fn().mockResolvedValue([]),
+      saveMessage: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatGateway,
-        { provide: ChatService, useValue: { getMessages: jest.fn(), saveMessage: jest.fn() } },
+        { provide: ChatService, useValue: chatService },
         { provide: JwtService, useValue: jwtService },
         { provide: ConfigService, useValue: { get: jest.fn(() => 'test-secret') } },
         { provide: getRepositoryToken(User), useValue: usersRepo },
+        { provide: getRepositoryToken(Auction), useValue: auctionsRepo },
       ],
     }).compile();
 
@@ -50,6 +59,7 @@ describe('ChatGateway (WS auth)', () => {
     usersRepo.findOne.mockResolvedValue({
       id: 'u-1',
       name: 'Alice',
+      avatarUrl: null,
       isActive: true,
       isEmailVerified: true,
     });
@@ -64,13 +74,56 @@ describe('ChatGateway (WS auth)', () => {
     };
 
     await gateway.handleConnection(client);
-    expect(client.data.user).toEqual({ sub: 'u-1', name: 'Alice' });
+    expect(client.data.user).toEqual({ sub: 'u-1', name: 'Alice', avatarUrl: null });
     expect(gateway.isUserOnline('u-1')).toBe(true);
     expect(gateway.server.emit).not.toHaveBeenCalled();
 
     const auctionId = '11111111-1111-4111-8111-111111111111';
     await gateway.handleJoin(client, auctionId);
+    expect(auctionsRepo.existsBy).toHaveBeenCalledWith({ id: auctionId });
+    expect(client.join).toHaveBeenCalledWith(`chat-${auctionId}`);
     expect(client.to).toHaveBeenCalledWith(`chat-${auctionId}`);
     expect(roomEmit).toHaveBeenCalledWith('userOnline', { userId: 'u-1' });
+  });
+
+  it('should reject joinChatRoom when auction does not exist', async () => {
+    auctionsRepo.existsBy.mockResolvedValue(false);
+    const client: any = {
+      id: 'chat-sock-3',
+      data: { user: { sub: 'u-1', name: 'Alice' }, chatRooms: new Set() },
+      emit: jest.fn(),
+      join: jest.fn(),
+      to: jest.fn(),
+    };
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+
+    await gateway.handleJoin(client, auctionId);
+    expect(client.join).not.toHaveBeenCalled();
+    expect(chatService.getMessages).not.toHaveBeenCalled();
+    expect(client.emit).toHaveBeenCalledWith('chatError', { message: 'Auction not found' });
+  });
+
+  it('should pass connected sender info to ChatService.saveMessage', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    const savedMsg = {
+      id: 'msg-1',
+      content: 'Hello',
+      sender: { id: 'u-1', name: 'Alice', avatarUrl: 'https://cdn/a.png' },
+    };
+    chatService.saveMessage.mockResolvedValue(savedMsg);
+
+    const client: any = {
+      id: 'chat-sock-4',
+      data: { user: { sub: 'u-1', name: 'Alice', avatarUrl: 'https://cdn/a.png' } },
+      emit: jest.fn(),
+    };
+
+    await gateway.handleMessage(client, { auctionId, content: ' Hello ' });
+    expect(chatService.saveMessage).toHaveBeenCalledWith(auctionId, 'u-1', 'Hello', {
+      id: 'u-1',
+      name: 'Alice',
+      avatarUrl: 'https://cdn/a.png',
+    });
+    expect(gateway.server.to).toHaveBeenCalledWith(`chat-${auctionId}`);
   });
 });

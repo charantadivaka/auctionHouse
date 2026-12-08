@@ -5,11 +5,13 @@ import { ConfigService } from '@nestjs/config';
 import { AuctionsGateway } from './auctions.gateway';
 import { AuctionsService } from './auctions.service';
 import { User } from '../users/user.entity';
+import { Auction } from './auction.entity';
 
 describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let gateway: AuctionsGateway;
   let jwtService: { verify: jest.Mock };
   let usersRepo: { findOne: jest.Mock };
+  let auctionsRepo: { existsBy: jest.Mock };
   let redis: { incr: jest.Mock; expire: jest.Mock };
 
   const auctionsService = {
@@ -22,6 +24,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     jest.clearAllMocks();
     jwtService = { verify: jest.fn() };
     usersRepo = { findOne: jest.fn() };
+    auctionsRepo = { existsBy: jest.fn().mockResolvedValue(true) };
     redis = {
       incr: jest.fn().mockResolvedValue(1),
       expire: jest.fn().mockResolvedValue(1),
@@ -33,6 +36,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
         { provide: JwtService, useValue: jwtService },
         { provide: ConfigService, useValue: { get: jest.fn(() => 'test-secret') } },
         { provide: getRepositoryToken(User), useValue: usersRepo },
+        { provide: getRepositoryToken(Auction), useValue: auctionsRepo },
         { provide: 'REDIS_CLIENT', useValue: redis },
       ],
     }).compile();
@@ -103,5 +107,26 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
       message: 'Too many bid requests. Please slow down.',
     });
     expect(auctionsService.placeBid).toHaveBeenCalledTimes(10);
+  });
+
+  it('should reject joining an auction room that does not exist', async () => {
+    auctionsRepo.existsBy.mockResolvedValue(false);
+    const client: any = { id: 'sock-join-1', join: jest.fn(), emit: jest.fn() };
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+
+    await gateway.handleJoinAuction(client, validUuid);
+    expect(auctionsRepo.existsBy).toHaveBeenCalledWith({ id: validUuid });
+    expect(client.join).not.toHaveBeenCalled();
+    expect(client.emit).toHaveBeenCalledWith('bidError', { message: 'Auction not found' });
+  });
+
+  it('should allow joining an auction room when the auction exists', async () => {
+    auctionsRepo.existsBy.mockResolvedValue(true);
+    const client: any = { id: 'sock-join-2', join: jest.fn(), emit: jest.fn() };
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+
+    await gateway.handleJoinAuction(client, validUuid);
+    expect(client.join).toHaveBeenCalledWith(`auction-${validUuid}`);
+    expect(client.emit).not.toHaveBeenCalled();
   });
 });

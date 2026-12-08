@@ -16,6 +16,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
+import { Auction } from '../auctions/auction.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
 import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
 
@@ -38,6 +39,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @InjectRepository(Auction)
+    private readonly auctionsRepository: Repository<Auction>,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
@@ -51,13 +54,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const payload = verifyWsAccessToken(this.jwtService, this.configService, token);
       const user = await this.usersRepository.findOne({
         where: { id: payload.sub },
-        select: ['id', 'name', 'isActive', 'isEmailVerified'],
+        select: ['id', 'name', 'avatarUrl', 'isActive', 'isEmailVerified'],
       });
       if (!user || !user.isActive || !user.isEmailVerified) {
         client.emit('authError', { message: 'Account is inactive or unverified' });
         return;
       }
-      client.data.user = { sub: user.id, name: user.name };
+      client.data.user = {
+        sub: user.id,
+        name: user.name,
+        avatarUrl: user.avatarUrl ?? null,
+      };
 
       // Track online status without broadcasting globally across unrelated users
       if (!this.onlineUsers.has(user.id)) {
@@ -109,6 +116,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
     try {
+      const exists = await this.auctionsRepository.existsBy({ id: auctionId });
+      if (!exists) {
+        client.emit('chatError', { message: 'Auction not found' });
+        return;
+      }
       const room = `chat-${auctionId}`;
       client.join(room);
       if (client.data.chatRooms instanceof Set) {
@@ -167,7 +179,16 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     try {
-      const msg = await this.chatService.saveMessage(data.auctionId, client.data.user.sub, trimmed);
+      const msg = await this.chatService.saveMessage(
+        data.auctionId,
+        client.data.user.sub,
+        trimmed,
+        {
+          id: client.data.user.sub,
+          name: client.data.user.name,
+          avatarUrl: client.data.user.avatarUrl ?? null,
+        },
+      );
       this.server.to(`chat-${data.auctionId}`).emit('newMessage', msg);
     } catch (error) {
       client.emit('chatError', { message: 'Failed to send message. Auction might not exist.' });

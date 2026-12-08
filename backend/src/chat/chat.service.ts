@@ -1,13 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ChatMessage } from './chat.entity';
+import { User } from '../users/user.entity';
+
+export interface ChatSenderSummary {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+}
 
 @Injectable()
 export class ChatService {
   constructor(
     @InjectRepository(ChatMessage)
     private chatRepository: Repository<ChatMessage>,
+    @Optional()
+    @InjectRepository(User)
+    private usersRepository?: Repository<User>,
   ) {}
 
   async getMessages(auctionId: string, limit = 50) {
@@ -26,27 +36,43 @@ export class ChatService {
     }));
   }
 
-  async saveMessage(auctionId: string, senderId: string, content: string): Promise<any> {
+  async saveMessage(
+    auctionId: string,
+    senderId: string,
+    content: string,
+    senderInfo?: { id: string; name: string; avatarUrl?: string | null },
+  ): Promise<any> {
     const msg = this.chatRepository.create({
       auction: { id: auctionId } as any,
       sender: { id: senderId } as any,
       content: content.trim(),
     });
     const saved = await this.chatRepository.save(msg);
-    const loaded = await this.chatRepository.findOne({
-      where: { id: saved.id },
-      relations: ['sender'],
-    });
-    const finalMsg = loaded || saved;
+
+    let sender: ChatSenderSummary | null = null;
+    if (senderInfo) {
+      sender = {
+        id: senderInfo.id,
+        name: senderInfo.name,
+        avatarUrl: senderInfo.avatarUrl ?? null,
+      };
+    } else if (this.usersRepository) {
+      const user = await this.usersRepository.findOne({
+        where: { id: senderId },
+        select: ['id', 'name', 'avatarUrl'],
+      });
+      if (user) {
+        sender = {
+          id: user.id,
+          name: user.name,
+          avatarUrl: user.avatarUrl ?? null,
+        };
+      }
+    }
+
     return {
-      ...finalMsg,
-      sender: finalMsg.sender
-        ? {
-            id: finalMsg.sender.id,
-            name: finalMsg.sender.name,
-            avatarUrl: finalMsg.sender.avatarUrl,
-          }
-        : null,
+      ...saved,
+      sender,
     };
   }
 }
