@@ -8,6 +8,8 @@ import { User } from '../users/user.entity';
 
 describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let gateway: AuctionsGateway;
+  let jwtService: { verify: jest.Mock };
+  let usersRepo: { findOne: jest.Mock };
 
   const auctionsService = {
     placeBid: jest
@@ -17,18 +19,55 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    jwtService = { verify: jest.fn() };
+    usersRepo = { findOne: jest.fn() };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuctionsGateway,
         { provide: AuctionsService, useValue: auctionsService },
-        { provide: JwtService, useValue: { verify: jest.fn() } },
-        { provide: ConfigService, useValue: { get: jest.fn() } },
-        { provide: getRepositoryToken(User), useValue: { findOne: jest.fn() } },
+        { provide: JwtService, useValue: jwtService },
+        { provide: ConfigService, useValue: { get: jest.fn(() => 'test-secret') } },
+        { provide: getRepositoryToken(User), useValue: usersRepo },
       ],
     }).compile();
 
     gateway = module.get<AuctionsGateway>(AuctionsGateway);
     gateway.server = { to: jest.fn().mockReturnThis(), emit: jest.fn() } as any;
+  });
+
+  it('should emit authError and leave client unauthenticated for otp_challenge tokens', async () => {
+    jwtService.verify.mockReturnValue({ sub: 'u-1', type: 'otp_challenge' });
+    const client: any = {
+      id: 'sock-auth-1',
+      handshake: { auth: { token: 'Bearer challenge-jwt' }, headers: {} },
+      data: {},
+      emit: jest.fn(),
+    };
+
+    await gateway.handleConnection(client);
+    expect(client.data.user).toBeUndefined();
+    expect(client.emit).toHaveBeenCalledWith('authError', { message: 'Invalid or expired token' });
+    expect(usersRepo.findOne).not.toHaveBeenCalled();
+  });
+
+  it('should authenticate valid access tokens on connection', async () => {
+    jwtService.verify.mockReturnValue({ sub: 'u-1', type: 'access' });
+    usersRepo.findOne.mockResolvedValue({
+      id: 'u-1',
+      isActive: true,
+      isEmailVerified: true,
+      role: 'user',
+    });
+    const client: any = {
+      id: 'sock-auth-2',
+      handshake: { auth: { token: 'Bearer access-jwt' }, headers: {} },
+      data: {},
+      emit: jest.fn(),
+    };
+
+    await gateway.handleConnection(client);
+    expect(client.data.user).toEqual({ sub: 'u-1', role: 'user' });
+    expect(client.emit).not.toHaveBeenCalled();
   });
 
   it('should reject invalid UUID or negative bid amounts via bidError', async () => {

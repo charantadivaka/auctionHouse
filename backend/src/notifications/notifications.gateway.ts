@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
+import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
 
 @WebSocketGateway({
   namespace: '/notifications',
@@ -21,33 +22,29 @@ export class NotificationsGateway implements OnGatewayConnection {
   ) {}
 
   async handleConnection(client: Socket) {
-    try {
-      const rawToken =
-        client.handshake.auth?.token ||
-        (client.handshake.headers.authorization?.startsWith('Bearer ')
-          ? client.handshake.headers.authorization.split(' ')[1]
-          : client.handshake.headers.authorization);
+    const token = extractWsToken(client);
+    if (!token) {
+      client.emit('authError', { message: 'Authentication required' });
+      client.disconnect();
+      return;
+    }
 
-      if (rawToken) {
-        const token = rawToken.startsWith('Bearer ') ? rawToken.split(' ')[1] : rawToken;
-        const payload = this.jwtService.verify(token, {
-          secret: this.configService.get('JWT_SECRET'),
-        });
-        const user = await this.usersRepository.findOne({
-          where: { id: payload.sub },
-          select: ['id', 'isActive'],
-        });
-        if (!user || !user.isActive) {
-          client.disconnect();
-          return;
-        }
-        client.data.user = { sub: user.id };
-        // Join a private room for this user to receive personal notifications
-        client.join(`user-${user.id}`);
-      } else {
+    try {
+      const payload = verifyWsAccessToken(this.jwtService, this.configService, token);
+      const user = await this.usersRepository.findOne({
+        where: { id: payload.sub },
+        select: ['id', 'isActive', 'isEmailVerified'],
+      });
+      if (!user || !user.isActive || !user.isEmailVerified) {
+        client.emit('authError', { message: 'Account is inactive or unverified' });
         client.disconnect();
+        return;
       }
-    } catch (e) {
+      client.data.user = { sub: user.id };
+      // Join a private room for this user to receive personal notifications
+      client.join(`user-${user.id}`);
+    } catch {
+      client.emit('authError', { message: 'Invalid or expired token' });
       client.disconnect();
     }
   }

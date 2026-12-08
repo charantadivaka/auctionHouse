@@ -14,6 +14,7 @@ import { AuctionsService } from './auctions.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
+import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,28 +34,25 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {}
 
   async handleConnection(client: Socket) {
-    try {
-      const rawToken =
-        client.handshake.auth?.token ||
-        (client.handshake.headers.authorization?.startsWith('Bearer ')
-          ? client.handshake.headers.authorization.split(' ')[1]
-          : client.handshake.headers.authorization);
+    const token = extractWsToken(client);
+    if (!token) {
+      // Allow anonymous connections for viewing auctions
+      return;
+    }
 
-      if (rawToken) {
-        const token = rawToken.startsWith('Bearer ') ? rawToken.split(' ')[1] : rawToken;
-        const payload = this.jwtService.verify(token, {
-          secret: this.configService.get('JWT_SECRET'),
-        });
-        const user = await this.usersRepository.findOne({
-          where: { id: payload.sub },
-          select: ['id', 'isActive', 'role'],
-        });
-        if (user && user.isActive) {
-          client.data.user = { sub: user.id, role: user.role };
-        }
+    try {
+      const payload = verifyWsAccessToken(this.jwtService, this.configService, token);
+      const user = await this.usersRepository.findOne({
+        where: { id: payload.sub },
+        select: ['id', 'isActive', 'isEmailVerified', 'role'],
+      });
+      if (!user || !user.isActive || !user.isEmailVerified) {
+        client.emit('authError', { message: 'Account is inactive or unverified' });
+        return;
       }
-    } catch (e) {
-      // Allow anonymous connections for just viewing
+      client.data.user = { sub: user.id, role: user.role };
+    } catch {
+      client.emit('authError', { message: 'Invalid or expired token' });
     }
   }
 
