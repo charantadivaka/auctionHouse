@@ -8,13 +8,16 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { Inject, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type { Redis } from 'ioredis';
 import { AuctionsService } from './auctions.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
+import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,7 +26,7 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   @WebSocketServer()
   server: Server;
 
-  private readonly bidRateLimit = new Map<string, { count: number; resetAt: number }>();
+  private readonly bidRateLimit = new Map<string, LocalRateEntry>();
 
   constructor(
     private readonly auctionsService: AuctionsService,
@@ -31,6 +34,7 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
     private readonly configService: ConfigService,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -57,21 +61,11 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   handleDisconnect(client: Socket) {
-    this.bidRateLimit.delete(client.id);
+    this.bidRateLimit.delete(`ws_rate:bid:${client.id}`);
   }
 
-  private checkBidRateLimit(key: string): boolean {
-    const now = Date.now();
-    const entry = this.bidRateLimit.get(key);
-    if (!entry || entry.resetAt <= now) {
-      this.bidRateLimit.set(key, { count: 1, resetAt: now + 10_000 });
-      return true;
-    }
-    if (entry.count >= 10) {
-      return false;
-    }
-    entry.count += 1;
-    return true;
+  private checkBidRateLimit(key: string): Promise<boolean> {
+    return checkWsRateLimit(this.redis, this.bidRateLimit, `ws_rate:bid:${key}`, 10, 10);
   }
 
   @SubscribeMessage('joinAuction')
@@ -96,7 +90,7 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
 
-    if (!this.checkBidRateLimit(client.data.user.sub || client.id)) {
+    if (!(await this.checkBidRateLimit(client.data.user.sub || client.id))) {
       client.emit('bidError', { message: 'Too many bid requests. Please slow down.' });
       return;
     }

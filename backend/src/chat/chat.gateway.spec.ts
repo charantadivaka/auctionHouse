@@ -45,7 +45,7 @@ describe('ChatGateway (WS auth)', () => {
     expect(gateway.isUserOnline('u-1')).toBe(false);
   });
 
-  it('should authenticate valid access token and track online user', async () => {
+  it('should authenticate valid access token without global userOnline broadcast and scope presence to room', async () => {
     jwtService.verify.mockReturnValue({ sub: 'u-1', type: 'access' });
     usersRepo.findOne.mockResolvedValue({
       id: 'u-1',
@@ -53,15 +53,24 @@ describe('ChatGateway (WS auth)', () => {
       isActive: true,
       isEmailVerified: true,
     });
+    const roomEmit = jest.fn();
     const client: any = {
       id: 'chat-sock-2',
       handshake: { auth: { token: 'Bearer access-jwt' }, headers: {} },
       data: {},
       emit: jest.fn(),
+      join: jest.fn(),
+      to: jest.fn(() => ({ emit: roomEmit })),
     };
 
     await gateway.handleConnection(client);
     expect(client.data.user).toEqual({ sub: 'u-1', name: 'Alice' });
     expect(gateway.isUserOnline('u-1')).toBe(true);
+    expect(gateway.server.emit).not.toHaveBeenCalled();
+
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    await gateway.handleJoin(client, auctionId);
+    expect(client.to).toHaveBeenCalledWith(`chat-${auctionId}`);
+    expect(roomEmit).toHaveBeenCalledWith('userOnline', { userId: 'u-1' });
   });
 });

@@ -8,13 +8,16 @@ import {
   ConnectedSocket,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { Inject, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import type { Redis } from 'ioredis';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
+import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,7 +30,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   // Track online users: userId -> Set<socketId>
   private onlineUsers: Map<string, Set<string>> = new Map();
-  private messageRateLimit: Map<string, { count: number; resetAt: number }> = new Map();
+  private messageRateLimit: Map<string, LocalRateEntry> = new Map();
 
   constructor(
     private readonly jwtService: JwtService,
@@ -35,6 +38,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly chatService: ChatService,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -55,19 +59,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
       client.data.user = { sub: user.id, name: user.name };
 
-      // Track online status
+      // Track online status without broadcasting globally across unrelated users
       if (!this.onlineUsers.has(user.id)) {
         this.onlineUsers.set(user.id, new Set());
       }
       this.onlineUsers.get(user.id)?.add(client.id);
-      this.server.emit('userOnline', { userId: user.id });
+      client.data.chatRooms = new Set<string>();
     } catch {
       client.emit('authError', { message: 'Invalid or expired token' });
     }
   }
 
   handleDisconnect(client: Socket) {
-    this.messageRateLimit.delete(client.id);
+    this.messageRateLimit.delete(`ws_rate:chat:${client.id}`);
     if (client.data.user) {
       const userId = client.data.user.sub;
       const sockets = this.onlineUsers.get(userId);
@@ -75,24 +79,19 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         sockets.delete(client.id);
         if (sockets.size === 0) {
           this.onlineUsers.delete(userId);
-          this.server.emit('userOffline', { userId });
+          const rooms: Set<string> | undefined = client.data.chatRooms;
+          if (rooms) {
+            for (const room of rooms) {
+              this.server.to(room).emit('userOffline', { userId });
+            }
+          }
         }
       }
     }
   }
 
-  private checkMessageRateLimit(key: string): boolean {
-    const now = Date.now();
-    const entry = this.messageRateLimit.get(key);
-    if (!entry || entry.resetAt <= now) {
-      this.messageRateLimit.set(key, { count: 1, resetAt: now + 10_000 });
-      return true;
-    }
-    if (entry.count >= 15) {
-      return false;
-    }
-    entry.count += 1;
-    return true;
+  private checkMessageRateLimit(key: string): Promise<boolean> {
+    return checkWsRateLimit(this.redis, this.messageRateLimit, `ws_rate:chat:${key}`, 15, 10);
   }
 
   isUserOnline(userId: string): boolean {
@@ -110,7 +109,12 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return;
     }
     try {
-      client.join(`chat-${auctionId}`);
+      const room = `chat-${auctionId}`;
+      client.join(room);
+      if (client.data.chatRooms instanceof Set) {
+        client.data.chatRooms.add(room);
+      }
+      client.to(room).emit('userOnline', { userId: client.data.user.sub });
       // Send last 50 messages on join
       const messages = await this.chatService.getMessages(auctionId);
       client.emit('chatHistory', messages);
@@ -122,7 +126,14 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @SubscribeMessage('leaveChatRoom')
   handleLeave(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
     if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) return;
-    client.leave(`chat-${auctionId}`);
+    const room = `chat-${auctionId}`;
+    client.leave(room);
+    if (client.data.chatRooms instanceof Set) {
+      client.data.chatRooms.delete(room);
+    }
+    if (client.data.user) {
+      client.to(room).emit('userOffline', { userId: client.data.user.sub });
+    }
   }
 
   @SubscribeMessage('sendMessage')
@@ -134,7 +145,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.emit('chatError', { message: 'Must be logged in to chat' });
       return;
     }
-    if (!this.checkMessageRateLimit(client.data.user.sub || client.id)) {
+    if (!(await this.checkMessageRateLimit(client.data.user.sub || client.id))) {
       client.emit('chatError', { message: 'Sending messages too quickly. Please wait.' });
       return;
     }

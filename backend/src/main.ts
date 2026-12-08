@@ -36,8 +36,14 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // Configure Socket.IO CORS dynamically from ConfigService after ConfigModule loads .env
-  app.useWebSocketAdapter(new CorsIoAdapter(app));
+  // Configure Socket.IO CORS & Redis Pub/Sub adapter dynamically after ConfigModule loads .env
+  const wsAdapter = new CorsIoAdapter(app);
+  try {
+    await wsAdapter.connectToRedis();
+  } catch (e: any) {
+    Logger.warn(`Socket.IO Redis adapter skipped: ${e.message}`, 'Bootstrap');
+  }
+  app.useWebSocketAdapter(wsAdapter);
 
   // FEAT-02: Seed default categories on every startup (idempotent)
   try {
