@@ -11,8 +11,6 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, IsNotEmpty, IsOptional } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -20,60 +18,11 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import { VerifyEmailDto } from './dto/verify-email.dto';
-
-class ForgotPasswordDto {
-  @ApiProperty({ example: 'charan@example.com' })
-  @IsEmail()
-  email: string;
-}
-
-class ResetPasswordDto {
-  @ApiProperty({ example: 'charan@example.com' })
-  @IsEmail()
-  email: string;
-
-  @ApiProperty({ example: 'abc123token' })
-  @IsString()
-  token: string;
-
-  @ApiProperty({ example: 'NewStr0ngP@ss', minLength: 8 })
-  @IsString()
-  @MinLength(8)
-  newPassword: string;
-}
-
-class RefreshTokenDto {
-  @ApiProperty({ example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' })
-  @IsString()
-  refreshToken: string;
-}
-
-class VerifyOtpDto {
-  @ApiProperty({ example: 'charan@example.com' })
-  @IsEmail()
-  email: string;
-
-  @ApiProperty({ example: '482910' })
-  @IsString()
-  @IsNotEmpty()
-  otp: string;
-
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  challengeToken?: string;
-}
-
-class ResendOtpDto {
-  @ApiProperty({ example: 'charan@example.com' })
-  @IsEmail()
-  email: string;
-
-  @ApiProperty({ example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...' })
-  @IsString()
-  @IsNotEmpty()
-  challengeToken: string;
-}
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { ResendOtpDto } from './dto/resend-otp.dto';
 
 @ApiTags('auth')
 @Controller('auth')

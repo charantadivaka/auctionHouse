@@ -41,6 +41,34 @@ export class AuthService {
     return secret;
   }
 
+  private getChallengeSecret(): string {
+    const explicit = this.configService.get<string>('JWT_OTP_SECRET');
+    if (explicit) {
+      return explicit;
+    }
+    const jwtSecret = this.configService.get<string>('JWT_SECRET');
+    if (!jwtSecret) {
+      throw new Error('JWT_SECRET environment variable is not set');
+    }
+    return crypto.createHmac('sha256', jwtSecret).update('otp_challenge_v1').digest('hex');
+  }
+
+  private verifyChallengeToken(email: string, challengeToken: string, missingMsg: string): void {
+    if (!challengeToken) {
+      throw new UnauthorizedException(missingMsg);
+    }
+    try {
+      const challenge = this.jwtService.verify(challengeToken, {
+        secret: this.getChallengeSecret(),
+      });
+      if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
+        throw new UnauthorizedException('Invalid login session');
+      }
+    } catch {
+      throw new UnauthorizedException('Login session expired. Please log in again.');
+    }
+  }
+
   private generateAccessToken(user: User): string {
     return this.jwtService.sign(
       { sub: user.id, email: user.email, role: user.role, type: 'access' },
@@ -231,7 +259,7 @@ export class AuthService {
 
     const challengeToken = this.jwtService.sign(
       { sub: user.id, email: user.email, type: 'otp_challenge' },
-      { expiresIn: '10m' },
+      { secret: this.getChallengeSecret(), expiresIn: '10m' },
     );
 
     return {
@@ -242,17 +270,12 @@ export class AuthService {
     };
   }
 
-  async verifyOtp(email: string, otp: string, challengeToken?: string) {
-    if (challengeToken) {
-      try {
-        const challenge = this.jwtService.verify(challengeToken);
-        if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
-          throw new UnauthorizedException('Invalid login session');
-        }
-      } catch {
-        throw new UnauthorizedException('Login session expired. Please log in again.');
-      }
-    }
+  async verifyOtp(email: string, otp: string, challengeToken: string) {
+    this.verifyChallengeToken(
+      email,
+      challengeToken,
+      'Valid login challenge is required to verify OTP',
+    );
 
     const otpKey = `otp:${email}`;
     const attemptsKey = `otp_attempts:${email}`;
@@ -301,17 +324,11 @@ export class AuthService {
   }
 
   async resendOtp(email: string, challengeToken: string) {
-    if (!challengeToken) {
-      throw new UnauthorizedException('Valid login challenge is required to resend OTP');
-    }
-    try {
-      const challenge = this.jwtService.verify(challengeToken);
-      if (challenge?.type !== 'otp_challenge' || challenge?.email !== email) {
-        throw new UnauthorizedException('Invalid login session');
-      }
-    } catch {
-      throw new UnauthorizedException('Login session expired. Please log in again.');
-    }
+    this.verifyChallengeToken(
+      email,
+      challengeToken,
+      'Valid login challenge is required to resend OTP',
+    );
 
     const cooldownKey = `otp_cooldown:${email}`;
     const onCooldown = await this.redis.get(cooldownKey);

@@ -241,12 +241,28 @@ describe('AuthService', () => {
   // ── verifyOtp() & refreshTokens() & resendOtp() (P0 security fixes) ───────
 
   describe('verifyOtp()', () => {
+    const validChallenge = 'valid-challenge-token';
+
+    beforeEach(() => {
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        email: 'test@example.com',
+        type: 'otp_challenge',
+      });
+    });
+
+    it('should reject verifyOtp requests without a challengeToken', async () => {
+      await expect(service.verifyOtp('test@example.com', '123456', '')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
     it('should reject suspended users even with valid OTP', async () => {
       redisClient.get.mockResolvedValue('123456');
       redisClient.incr.mockResolvedValue(1);
       repo.findOneBy.mockResolvedValue(makeUser({ isActive: false }));
 
-      await expect(service.verifyOtp('test@example.com', '123456')).rejects.toThrow(
+      await expect(service.verifyOtp('test@example.com', '123456', validChallenge)).rejects.toThrow(
         UnauthorizedException,
       );
     });
@@ -255,7 +271,7 @@ describe('AuthService', () => {
       redisClient.get.mockResolvedValue('123456');
       redisClient.incr.mockResolvedValue(6);
 
-      await expect(service.verifyOtp('test@example.com', '123456')).rejects.toThrow(
+      await expect(service.verifyOtp('test@example.com', '123456', validChallenge)).rejects.toThrow(
         BadRequestException,
       );
       expect(redisClient.del).toHaveBeenCalledWith(
@@ -270,8 +286,12 @@ describe('AuthService', () => {
       redisClient.incr.mockResolvedValue(1);
       repo.findOneBy.mockResolvedValue(user);
 
-      await service.verifyOtp('test@example.com', '123456');
+      await service.verifyOtp('test@example.com', '123456', validChallenge);
 
+      expect(jwtService.verify).toHaveBeenCalledWith(
+        validChallenge,
+        expect.objectContaining({ secret: expect.any(String) }),
+      );
       expect(jwtService.sign).toHaveBeenCalledWith(
         { sub: user.id, email: user.email, role: user.role, type: 'access' },
         { expiresIn: '15m' },
