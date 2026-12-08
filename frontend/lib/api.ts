@@ -12,6 +12,7 @@ const getCookieOptions = (days: number) => ({
 
 export const api = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -55,6 +56,7 @@ api.interceptors.response.use(
     const isAuthEndpoint =
       originalRequest.url?.includes('/auth/login') ||
       originalRequest.url?.includes('/auth/verify-otp') ||
+      originalRequest.url?.includes('/auth/refresh') ||
       originalRequest.url?.includes('/auth/register') ||
       originalRequest.url?.includes('/auth/forgot-password') ||
       originalRequest.url?.includes('/auth/reset-password');
@@ -73,24 +75,14 @@ api.interceptors.response.use(
 
       originalRequest._retry = true;
       isRefreshing = true;
-      const refreshToken = Cookies.get('refreshToken');
-
-      if (!refreshToken) {
-        isRefreshing = false;
-        processQueue(error, null);
-        Cookies.remove('token');
-        if (typeof window !== 'undefined') window.location.href = '/login';
-        return Promise.reject(error);
-      }
 
       try {
-        // Use standard axios to avoid interceptor loop
-        const res = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
+        // Use standard axios with HttpOnly refresh cookie to avoid interceptor loop
+        const res = await axios.post(`${API_URL}/auth/refresh`, {}, { withCredentials: true });
         
-        const { token, refreshToken: newRefreshToken } = res.data;
+        const { token } = res.data;
         
-        Cookies.set('token', token, getCookieOptions(30));
-        Cookies.set('refreshToken', newRefreshToken, getCookieOptions(30));
+        Cookies.set('token', token, getCookieOptions(7));
         
         api.defaults.headers.common['Authorization'] = 'Bearer ' + token;
         originalRequest.headers.Authorization = 'Bearer ' + token;

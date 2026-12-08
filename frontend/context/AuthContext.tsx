@@ -17,8 +17,8 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   unreadCount: number;
-  login: (token: string, user: User, refreshToken?: string, rememberMe?: boolean) => void;
-  logout: () => void;
+  login: (token: string, user: User, rememberMe?: boolean) => void;
+  logout: () => Promise<void>;
   clearUnread: () => void;
   refreshUnread: () => Promise<void>;
 }
@@ -28,7 +28,7 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   unreadCount: 0,
   login: () => {},
-  logout: () => {},
+  logout: async () => {},
   clearUnread: () => {},
   refreshUnread: async () => {},
 });
@@ -83,21 +83,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user, fetchUnreadCount]);
 
-  const login = useCallback((token: string, userData: User, refreshToken?: string, rememberMe: boolean = true) => {
+  const login = useCallback((token: string, userData: User, rememberMe: boolean = true) => {
     const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
     const tokenExpiry = rememberMe ? 7 : 1;
-    const refreshExpiry = rememberMe ? 30 : 1;
     Cookies.set('token', token, { expires: tokenExpiry, sameSite: 'lax', secure });
-    if (refreshToken) {
-      Cookies.set('refreshToken', refreshToken, { expires: refreshExpiry, sameSite: 'lax', secure });
-    }
+    Cookies.remove('refreshToken');
     setUser(userData);
     socketManager.reconnectAll();
   }, []);
 
   // BUG-11: Use window.location.replace instead of window.location.href for proper redirect
-  const logout = useCallback(() => {
-    api.post('/auth/logout').catch(() => null);
+  const logout = useCallback(async () => {
+    await api.post('/auth/logout').catch(() => null);
     Cookies.remove('token');
     Cookies.remove('refreshToken');
     setUser(null);

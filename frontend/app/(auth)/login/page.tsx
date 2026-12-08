@@ -233,7 +233,7 @@ function OtpStep({
     setLoading(true);
     try {
       const res = await api.post('/auth/verify-otp', { email, otp, challengeToken });
-      login(res.data.token, res.data.user, res.data.refreshToken, rememberMe);
+      login(res.data.token, res.data.user, rememberMe);
       router.push('/dashboard');
     } catch (err: any) {
       setError(err.response?.data?.message || 'Invalid code. Please try again.');

@@ -12,14 +12,12 @@ function AuthCallbackContent() {
   const { login } = useAuth();
 
   useEffect(() => {
-    // BUG FIX: Read from cookies first (set by backend), then fallback to search params (legacy)
     const token = Cookies.get('token') || searchParams.get('token');
-    const refreshToken = Cookies.get('refreshToken') || searchParams.get('refreshToken');
 
-    if (token && refreshToken) {
+    if (token) {
       api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
         .then(res => {
-          login(token, res.data, refreshToken);
+          login(token, res.data);
           router.push('/dashboard');
         })
         .catch(() => {

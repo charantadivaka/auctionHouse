@@ -8,7 +8,9 @@ import {
   Res,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { Request, Response } from 'express';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -24,11 +26,33 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ResendOtpDto } from './dto/resend-otp.dto';
+import { getCookieFromRequest } from '../common/utils/cookie.util';
+
+const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  private setRefreshCookie(res: Response, refreshToken: string) {
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/auth',
+      maxAge: REFRESH_COOKIE_MAX_AGE_MS,
+    });
+  }
+
+  private clearRefreshCookie(res: Response) {
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/auth',
+    });
+  }
 
   /** POST /auth/register */
   @ApiOperation({ summary: 'Register a new user account' })
@@ -58,15 +82,22 @@ export class AuthController {
   /** POST /auth/verify-otp — step 2: check OTP, receive JWT tokens */
   @ApiOperation({
     summary: 'Verify OTP (step 2 of 2)',
-    description: 'Submit the OTP from your email. Returns access + refresh JWT tokens on success.',
+    description:
+      'Submit the OTP from your email. Sets an HttpOnly refresh cookie and returns access JWT.',
   })
-  @ApiResponse({ status: 200, description: 'Returns { accessToken, refreshToken }.' })
+  @ApiResponse({ status: 200, description: 'Returns { token, user } and sets HttpOnly cookie.' })
   @ApiResponse({ status: 401, description: 'Invalid or expired OTP.' })
   @Throttle({ default: { limit: 5, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('verify-otp')
-  verifyOtp(@Body() dto: VerifyOtpDto) {
-    return this.authService.verifyOtp(dto.email, dto.otp, dto.challengeToken);
+  async verifyOtp(@Body() dto: VerifyOtpDto, @Res({ passthrough: true }) res: Response) {
+    const { token, refreshToken, user } = await this.authService.verifyOtp(
+      dto.email,
+      dto.otp,
+      dto.challengeToken,
+    );
+    this.setRefreshCookie(res, refreshToken);
+    return { token, user };
   }
 
   /** POST /auth/resend-otp — request a new OTP */
@@ -84,14 +115,25 @@ export class AuthController {
   /** POST /auth/refresh */
   @ApiOperation({
     summary: 'Refresh access token',
-    description: 'Exchange a valid refresh token for a new access token.',
+    description: 'Exchange a valid HttpOnly refresh cookie (or body token) for a new access token.',
   })
-  @ApiResponse({ status: 200, description: 'Returns new { accessToken }.' })
+  @ApiResponse({ status: 200, description: 'Returns new { token } and rotates HttpOnly cookie.' })
   @Throttle({ default: { limit: 10, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @Post('refresh')
-  refresh(@Body() dto: RefreshTokenDto) {
-    return this.authService.refreshTokens(dto.refreshToken);
+  async refresh(
+    @Req() req: Request,
+    @Body() dto: RefreshTokenDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const refreshToken = getCookieFromRequest(req, 'refreshToken') || dto?.refreshToken;
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token is missing');
+    }
+    const { token, refreshToken: newRefreshToken } =
+      await this.authService.refreshTokens(refreshToken);
+    this.setRefreshCookie(res, newRefreshToken);
+    return { token };
   }
 
   /** POST /auth/logout — revoke refresh token */
@@ -100,7 +142,8 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('logout')
-  logout(@CurrentUser() user: User) {
+  async logout(@CurrentUser() user: User, @Res({ passthrough: true }) res: Response) {
+    this.clearRefreshCookie(res);
     return this.authService.logout(user.id);
   }
 
@@ -170,20 +213,17 @@ export class AuthController {
   })
   @Get('google/callback')
   @UseGuards(AuthGuard('google'))
-  async googleAuthRedirect(@Req() req, @Res() res) {
+  async googleAuthRedirect(@Req() req: Request, @Res() res: Response) {
     const { token, refreshToken } = await this.authService.googleLogin(req);
 
-    // BUG FIX: Set tokens as cookies instead of passing in URL params
+    // Short-lived access token cookie for OAuth callback hydration + HttpOnly refresh cookie
     res.cookie('token', token, {
       httpOnly: false,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
+      maxAge: 15 * 60 * 1000,
     });
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
+    this.setRefreshCookie(res, refreshToken);
 
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
     res.redirect(`${frontendUrl}/auth/callback`);
