@@ -3,6 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { AuthService } from './auth.service';
@@ -82,6 +83,18 @@ const mockRedisClient = () => ({
   incr: jest.fn().mockResolvedValue(1),
 });
 
+const mockQueryRunner = () => ({
+  connect: jest.fn().mockResolvedValue(undefined),
+  startTransaction: jest.fn().mockResolvedValue(undefined),
+  commitTransaction: jest.fn().mockResolvedValue(undefined),
+  rollbackTransaction: jest.fn().mockResolvedValue(undefined),
+  release: jest.fn().mockResolvedValue(undefined),
+  manager: {
+    findOne: jest.fn(),
+    update: jest.fn().mockResolvedValue(undefined),
+  },
+});
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('AuthService', () => {
@@ -90,8 +103,10 @@ describe('AuthService', () => {
   let mailService: ReturnType<typeof mockMailService>;
   let redisClient: ReturnType<typeof mockRedisClient>;
   let jwtService: ReturnType<typeof mockJwtService>;
+  let queryRunner: ReturnType<typeof mockQueryRunner>;
 
   beforeEach(async () => {
+    queryRunner = mockQueryRunner();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
@@ -100,6 +115,10 @@ describe('AuthService', () => {
         { provide: ConfigService, useFactory: mockConfigService },
         { provide: MailService, useFactory: mockMailService },
         { provide: 'REDIS_CLIENT', useFactory: mockRedisClient },
+        {
+          provide: DataSource,
+          useValue: { createQueryRunner: jest.fn(() => queryRunner) },
+        },
       ],
     }).compile();
 
@@ -345,11 +364,13 @@ describe('AuthService', () => {
       const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
       jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
-      repo.findOneBy.mockResolvedValue(
+      queryRunner.manager.findOne.mockResolvedValue(
         makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: true }),
       );
 
       await expect(service.refreshTokens(tokenB)).rejects.toThrow(UnauthorizedException);
+      expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(queryRunner.release).toHaveBeenCalled();
     });
 
     it('should reject suspended users on refreshTokens', async () => {
@@ -357,11 +378,41 @@ describe('AuthService', () => {
       const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
       jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
-      repo.findOneBy.mockResolvedValue(
+      queryRunner.manager.findOne.mockResolvedValue(
         makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: false }),
       );
 
       await expect(service.refreshTokens(tokenA)).rejects.toThrow(UnauthorizedException);
+      expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(queryRunner.release).toHaveBeenCalled();
+    });
+
+    it('should acquire pessimistic_write lock and rotate refresh token on success', async () => {
+      const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
+      const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
+
+      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
+      queryRunner.manager.findOne.mockResolvedValue(
+        makeUser({
+          refreshToken: bcrypt.hashSync(shaA, 10),
+          isActive: true,
+          isEmailVerified: true,
+        }),
+      );
+
+      const res = await service.refreshTokens(tokenA);
+      expect(queryRunner.manager.findOne).toHaveBeenCalledWith(
+        User,
+        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+      );
+      expect(queryRunner.manager.update).toHaveBeenCalledWith(
+        User,
+        { id: 'user-1' },
+        expect.objectContaining({ refreshToken: expect.any(String) }),
+      );
+      expect(queryRunner.commitTransaction).toHaveBeenCalled();
+      expect(queryRunner.release).toHaveBeenCalled();
+      expect(res).toEqual({ token: 'mock-token', refreshToken: 'mock-token' });
     });
   });
 

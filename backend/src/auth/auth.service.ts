@@ -7,7 +7,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
@@ -27,6 +27,7 @@ export class AuthService {
     private configService: ConfigService,
     private mailService: MailService,
     @Inject('REDIS_CLIENT') private readonly redis: Redis,
+    private dataSource: DataSource,
   ) {}
 
   private hashToken(token: string): string {
@@ -415,28 +416,55 @@ export class AuthService {
   }
 
   async refreshTokens(refreshToken: string) {
+    let payload: any;
     try {
-      const payload = this.jwtService.verify(refreshToken, {
+      payload = this.jwtService.verify(refreshToken, {
         secret: this.getRefreshSecret(),
       });
-      if (payload?.type !== 'refresh' || !payload?.sub) {
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+
+    if (payload?.type !== 'refresh' || !payload?.sub) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    try {
+      const user = await queryRunner.manager.findOne(User, {
+        where: { id: payload.sub },
+        select: ['id', 'email', 'role', 'isActive', 'isEmailVerified', 'refreshToken'],
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!user || !user.isActive || !user.isEmailVerified || !user.refreshToken) {
+        throw new UnauthorizedException('Invalid or expired refresh token');
+      }
+
+      const isMatch = await bcrypt.compare(this.hashToken(refreshToken), user.refreshToken);
+      if (!isMatch) {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
-      const user = await this.findUserWithSelect({ id: payload.sub }, ['refreshToken']);
-      if (!user || !user.isActive || !user.refreshToken) throw new UnauthorizedException();
-
-      const isMatch = await bcrypt.compare(this.hashToken(refreshToken), user.refreshToken);
-      if (!isMatch) throw new UnauthorizedException('Invalid refresh token');
-
       const newAccessToken = this.generateAccessToken(user);
       const newRefreshToken = this.generateRefreshToken(user);
-      user.refreshToken = await bcrypt.hash(this.hashToken(newRefreshToken), 10);
-      await this.usersRepository.save(user);
+      const hashedNewRefresh = await bcrypt.hash(this.hashToken(newRefreshToken), 10);
+
+      await queryRunner.manager.update(User, { id: user.id }, { refreshToken: hashedNewRefresh });
+      await queryRunner.commitTransaction();
 
       return { token: newAccessToken, refreshToken: newRefreshToken };
-    } catch {
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
       throw new UnauthorizedException('Invalid or expired refresh token');
+    } finally {
+      await queryRunner.release();
     }
   }
 
