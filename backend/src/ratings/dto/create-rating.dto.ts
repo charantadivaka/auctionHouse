@@ -1,4 +1,13 @@
-import { IsInt, Min, Max, IsString, IsOptional, IsNotEmpty, IsUUID } from 'class-validator';
+import {
+  IsInt,
+  Min,
+  Max,
+  IsString,
+  IsOptional,
+  IsNotEmpty,
+  IsUUID,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateRatingDto {
   @IsUUID()
@@ -15,6 +24,7 @@ export class CreateRatingDto {
   stars: number;
 
   @IsString()
+  @MaxLength(1000)
   @IsOptional()
   comment?: string;
 }

@@ -611,4 +611,66 @@ describe('AuctionsService', () => {
       expect(qb.addOrderBy).toHaveBeenCalledWith('auction.endTime', 'ASC');
     });
   });
+
+  describe('activateAuction()', () => {
+    it('should lock row and activate PENDING auction whose startTime has passed', async () => {
+      const pendingAuction = makeAuction({
+        status: AuctionStatus.PENDING,
+        startTime: new Date(Date.now() - 1000),
+        endTime: new Date(Date.now() + 60_000),
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(pendingAuction),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const activated = await service.activateAuction('auction-1');
+      expect(activated).toBe(true);
+      expect(qr.manager.findOne).toHaveBeenCalledWith(
+        Auction,
+        expect.objectContaining({ lock: { mode: 'pessimistic_write', tables: ['auctions'] } }),
+      );
+      expect(pendingAuction.status).toBe(AuctionStatus.ACTIVE);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+    });
+
+    it('should not activate a PENDING auction whose startTime is still in the future', async () => {
+      const futureAuction = makeAuction({
+        status: AuctionStatus.PENDING,
+        startTime: new Date(Date.now() + 30_000),
+        endTime: new Date(Date.now() + 90_000),
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(futureAuction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const activated = await service.activateAuction('auction-1');
+      expect(activated).toBe(false);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(queue.add).toHaveBeenCalledWith(
+        'activateAuction',
+        { auctionId: futureAuction.id },
+        expect.objectContaining({ jobId: `activate-auction-${futureAuction.id}` }),
+      );
+    });
+  });
 });

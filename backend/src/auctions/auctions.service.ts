@@ -790,12 +790,54 @@ export class AuctionsService {
   }
 
   // FEAT-01: Activate a PENDING auction — called by BullMQ activateAuction job
-  async activateAuction(auctionId: string): Promise<void> {
-    const auction = await this.auctionsRepository.findOneBy({ id: auctionId });
-    if (!auction || auction.status !== AuctionStatus.PENDING) return;
+  async activateAuction(auctionId: string): Promise<boolean> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    auction.status = AuctionStatus.ACTIVE;
-    await this.auctionsRepository.save(auction);
+    try {
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id: auctionId },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+      });
+      if (!auction || auction.status !== AuctionStatus.PENDING) {
+        await queryRunner.rollbackTransaction();
+        return false;
+      }
+
+      const nowMs = Date.now();
+      if (auction.startTime && new Date(auction.startTime).getTime() > nowMs) {
+        const remainingDelay = new Date(auction.startTime).getTime() - nowMs;
+        await queryRunner.rollbackTransaction();
+        await this.auctionsQueue
+          .add(
+            'activateAuction',
+            { auctionId: auction.id },
+            { delay: remainingDelay, jobId: `activate-auction-${auction.id}` },
+          )
+          .catch(() => null);
+        return false;
+      }
+
+      if (
+        auction.auctionType === AuctionType.TIMED &&
+        auction.endTime &&
+        new Date(auction.endTime).getTime() <= nowMs
+      ) {
+        await queryRunner.rollbackTransaction();
+        return false;
+      }
+
+      auction.status = AuctionStatus.ACTIVE;
+      await queryRunner.manager.save(Auction, auction);
+      await queryRunner.commitTransaction();
+      return true;
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
   }
 
   // Manual auction end — seller triggers this explicitly

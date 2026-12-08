@@ -29,14 +29,16 @@ export class AuctionProcessor extends WorkerHost {
       } else if (job.name === 'activateAuction') {
         // FEAT-01: Activate a PENDING auction when its startTime arrives
         this.logger.log(`Activating pending auction ${job.data.auctionId}`);
-        await this.auctionsService.activateAuction(job.data.auctionId);
-        const activated = await this.auctionsService
-          .findOnePublic(job.data.auctionId)
-          .catch(() => null);
-        if (activated && this.auctionsGateway?.server) {
-          this.auctionsGateway.server
-            .to(`auction-${job.data.auctionId}`)
-            .emit('auctionActivated', activated);
+        const didActivate = await this.auctionsService.activateAuction(job.data.auctionId);
+        if (didActivate && this.auctionsGateway?.server) {
+          const activated = await this.auctionsService
+            .findOnePublic(job.data.auctionId)
+            .catch(() => null);
+          if (activated) {
+            this.auctionsGateway.server
+              .to(`auction-${job.data.auctionId}`)
+              .emit('auctionActivated', activated);
+          }
         }
       }
     } catch (error: any) {
