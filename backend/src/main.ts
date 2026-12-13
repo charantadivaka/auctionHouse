@@ -15,11 +15,30 @@ async function bootstrap() {
   // Enable shutdown hooks for graceful exit (e.g. BullMQ, TypeORM)
   app.enableShutdownHooks();
 
-  // Security: Helmet sets various HTTP headers to protect against well known vulnerabilities
+  // Security: Helmet sets various HTTP headers to protect against well known vulnerabilities.
+  // CSP is configured explicitly for the API server responses.
+  // Note: the Next.js frontend has its own CSP configured in next.config.js headers().
   app.use(
     helmet({
+      // COEP disabled because the API serves Cloudinary image URLs referenced cross-origin.
+      // Re-evaluate when a credentialless COEP policy is adopted.
       crossOriginEmbedderPolicy: false,
-      contentSecurityPolicy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'"],
+          imgSrc: ["'self'", 'data:', 'https://res.cloudinary.com', 'https://ui-avatars.com'],
+          fontSrc: ["'self'"],
+          connectSrc: ["'self'"],
+          frameSrc: ["'none'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'none'"],
+          upgradeInsecureRequests: [],
+        },
+      },
     }),
   );
 
