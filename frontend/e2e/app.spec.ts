@@ -564,4 +564,330 @@ test.describe('AuctionHouse Frontend E2E', () => {
     await expect(page.getByText('Alice Search Match')).toBeVisible();
     expect(adminUserUrls.some((u) => u.includes('search=alice'))).toBe(true);
   });
+
+  test('edits profile with empty avatarUrl converted to null', async ({ page }) => {
+    await mockAuthSession(page, 'user');
+
+    let patchedPayload: any = null;
+    let currentProfile = {
+      id: 'user-1',
+      name: 'Alice Bidder',
+      email: 'user@example.com',
+      avatarUrl: 'https://res.cloudinary.com/demo/image/upload/old.jpg',
+      bio: 'Vintage collector',
+      location: 'Seattle, WA',
+      followersCount: 3,
+      followingCount: 1,
+      sellerRating: 4.8,
+      totalRatingsCount: 5,
+      createdAt: new Date().toISOString(),
+    };
+
+    await page.route(`${API_URL}/users/user-1`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(currentProfile),
+      });
+    });
+
+    await page.route(`${API_URL}/users/user-1/auctions?**`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 10, totalPages: 0 }),
+      }),
+    );
+
+    await page.route(`${API_URL}/ratings/seller/user-1?**`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 10, totalPages: 0 }),
+      }),
+    );
+
+    await page.route(`${API_URL}/users/me`, async (route) => {
+      if (route.request().method() === 'PATCH') {
+        patchedPayload = route.request().postDataJSON();
+        currentProfile = {
+          ...currentProfile,
+          ...patchedPayload,
+        };
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(currentProfile),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(currentProfile),
+      });
+    });
+
+    await page.goto('/profile/user-1');
+    await expect(page.getByRole('button', { name: 'Edit Profile' })).toBeVisible();
+    await page.getByRole('button', { name: 'Edit Profile' }).click();
+
+    await page.locator('#profile-name-input').fill('Alice Updated');
+    await page.locator('#profile-bio-input').fill('Updated watch collector bio');
+    await page.locator('#profile-avatar-input').fill('   ');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+
+    expect(patchedPayload).toEqual({
+      name: 'Alice Updated',
+      bio: 'Updated watch collector bio',
+      location: 'Seattle, WA',
+      avatarUrl: null,
+    });
+    await expect(page.getByRole('heading', { name: 'Alice Updated' })).toBeVisible();
+  });
+
+  test('creates auction without optional category and enforces bid lock on edit page', async ({
+    page,
+  }) => {
+    await mockAuthSession(page, 'user');
+    const createdId = '33333333-3333-4333-8333-333333333333';
+    const baseEndTime = new Date(Date.now() + 2 * 3600_000).toISOString();
+
+    let createdPayload: any = null;
+    let editedPayload: any = null;
+
+    await page.route(`${API_URL}/categories`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([{ id: 'cat-1', name: 'Watches', slug: 'watches' }]),
+      }),
+    );
+
+    await page.route(`${API_URL}/auctions`, async (route) => {
+      if (route.request().method() === 'POST') {
+        createdPayload = route.request().postDataJSON();
+        await route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: createdId,
+            title: createdPayload.title,
+            description: createdPayload.description,
+            startingPrice: createdPayload.startingPrice,
+            currentPrice: createdPayload.startingPrice,
+            minBidIncrement: 10,
+            status: 'active',
+            auctionType: 'timed',
+            bidsCount: 0,
+            endTime: createdPayload.endTime,
+            images: [],
+            creator: { id: 'user-1', name: 'Alice Bidder' },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.route(`${API_URL}/auctions/${createdId}`, async (route) => {
+      if (route.request().method() === 'PATCH') {
+        editedPayload = route.request().postDataJSON();
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: createdId,
+            title: 'Chronograph Prototype',
+            description: 'Detailed description for chronograph prototype auction.',
+            startingPrice: 250,
+            currentPrice: 275,
+            minBidIncrement: 10,
+            status: 'active',
+            auctionType: 'timed',
+            bidsCount: 2,
+            endTime: editedPayload.endTime || baseEndTime,
+            images: [],
+            creator: { id: 'user-1', name: 'Alice Bidder' },
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: createdId,
+          title: 'Chronograph Prototype',
+          description: 'Detailed description for chronograph prototype auction.',
+          startingPrice: 250,
+          currentPrice: 275,
+          minBidIncrement: 10,
+          status: 'active',
+          auctionType: 'timed',
+          bidsCount: 2,
+          endTime: baseEndTime,
+          images: [],
+          creator: { id: 'user-1', name: 'Alice Bidder' },
+        }),
+      });
+    });
+
+    await page.route(`${API_URL}/bids/auction/${createdId}**`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 20, totalPages: 0 }),
+      }),
+    );
+    await page.route(`${API_URL}/watchlist/check/${createdId}`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ isWatchlisted: false }),
+      }),
+    );
+
+    await page.goto('/auctions/create');
+    await page.locator('input[name="title"]').fill('Chronograph Prototype');
+    await page
+      .locator('textarea[name="description"]')
+      .fill('Detailed description for chronograph prototype auction.');
+    await page.locator('input[name="startingPrice"]').fill('250');
+
+    const futureLocal = new Date(Date.now() + 2 * 3600_000);
+    const localInput = new Date(futureLocal.getTime() - futureLocal.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+    await page.locator('input[name="endTime"]').fill(localInput);
+    await page.getByRole('button', { name: 'Create Auction' }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/auctions/${createdId}`));
+    expect(createdPayload?.title).toBe('Chronograph Prototype');
+    expect(createdPayload?.categoryId).toBeUndefined();
+
+    // Edit page when bidsCount > 0 locks listing fields and only submits endTime
+    await page.goto(`/auctions/${createdId}/edit`);
+    await expect(page.getByText(/2 bids already placed/i)).toBeVisible();
+    await expect(page.locator('input[name="title"]')).toBeDisabled();
+
+    const extendedLocal = new Date(Date.now() + 6 * 3600_000);
+    const extendedInput = new Date(
+      extendedLocal.getTime() - extendedLocal.getTimezoneOffset() * 60000,
+    )
+      .toISOString()
+      .slice(0, 16);
+    await page.locator('input[name="endTime"]').fill(extendedInput);
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/auctions/${createdId}`));
+    expect(Object.keys(editedPayload || {})).toEqual(['endTime']);
+  });
+
+  test('toggles watchlist item and supports password reset and email verification flows', async ({
+    page,
+  }) => {
+    await mockAuthSession(page, 'user');
+    const auctionId = '44444444-4444-4444-8444-444444444444';
+    let isWatchlisted = false;
+
+    const auctionObj = {
+      id: auctionId,
+      title: 'Signed First Edition Book',
+      description: 'Collector hardcover edition with slipcase.',
+      startingPrice: 120,
+      currentPrice: 120,
+      minBidIncrement: 5,
+      status: 'active',
+      auctionType: 'timed',
+      bidsCount: 0,
+      endTime: new Date(Date.now() + 3600_000).toISOString(),
+      images: [],
+      creator: { id: 'seller-9', name: 'Rare Books', sellerRating: 4.9 },
+    };
+
+    await page.route(`${API_URL}/auctions/${auctionId}`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(auctionObj),
+      }),
+    );
+    await page.route(`${API_URL}/bids/auction/${auctionId}**`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 20, totalPages: 0 }),
+      }),
+    );
+    await page.route(`${API_URL}/watchlist/check/${auctionId}`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ isWatchlisted }),
+      }),
+    );
+    await page.route(`${API_URL}/watchlist/${auctionId}`, async (route) => {
+      if (route.request().method() === 'POST') {
+        isWatchlisted = true;
+        await route.fulfill({ status: 201, contentType: 'application/json', body: '{}' });
+        return;
+      }
+      if (route.request().method() === 'DELETE') {
+        isWatchlisted = false;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+        return;
+      }
+      await route.continue();
+    });
+    await page.route(`${API_URL}/watchlist?**`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: isWatchlisted ? [auctionObj] : [],
+          total: isWatchlisted ? 1 : 0,
+          page: 1,
+          limit: 12,
+          totalPages: 1,
+        }),
+      }),
+    );
+
+    await page.goto(`/auctions/${auctionId}`);
+    await page.getByRole('button', { name: 'Add to Watchlist' }).click();
+    await expect(page.getByRole('button', { name: 'Remove from Watchlist' })).toBeVisible();
+
+    await page.goto('/watchlist');
+    await expect(page.getByText('Signed First Edition Book')).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Remove Signed First Edition Book from watchlist' })
+      .click();
+    await expect(page.getByText('Your watchlist is empty')).toBeVisible();
+
+    // Password reset flow
+    await page.route(`${API_URL}/auth/reset-password`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Password reset successfully.' }),
+      }),
+    );
+    await page.goto('/reset-password?token=reset-tok-1&email=alice%40example.com');
+    await page.getByPlaceholder('Min. 8 characters').fill('NewPass123!');
+    await page.getByPlaceholder('Repeat your password').fill('NewPass123!');
+    await page.getByRole('button', { name: 'Reset Password' }).click();
+    await expect(page.getByRole('heading', { name: 'Password Reset!' })).toBeVisible();
+
+    // Email verification flow
+    await page.route(`${API_URL}/auth/verify-email`, (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'Email verified successfully. You can now log in.' }),
+      }),
+    );
+    await page.goto('/verify-email?token=verify-tok-1&email=alice%40example.com');
+    await expect(page.getByRole('heading', { name: 'Email Verified!' })).toBeVisible();
+  });
 });
