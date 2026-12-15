@@ -417,6 +417,18 @@ export class AuthService {
         avatarUrl: req.user.picture,
       });
       await this.usersRepository.save(user);
+    } else if (!user.isEmailVerified && req.user.emailVerified !== false) {
+      await this.usersRepository.update(
+        { id: user.id },
+        {
+          isEmailVerified: true,
+          emailVerificationToken: null,
+          emailVerificationExpires: null,
+        },
+      );
+      user.isEmailVerified = true;
+      user.emailVerificationToken = null;
+      user.emailVerificationExpires = null;
     }
 
     if (!user.isActive) {

@@ -1,6 +1,6 @@
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, VerifyCallback } from 'passport-google-oauth20';
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 @Injectable()
@@ -19,14 +19,23 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
 
   async validate(
     accessToken: string,
-    refreshToken: string,
+    _refreshToken: string,
     profile: any,
     done: VerifyCallback,
   ): Promise<any> {
-    const { name, emails, photos } = profile;
+    const { name, emails, photos } = profile || {};
+    const primaryEmail = Array.isArray(emails) ? emails[0] : undefined;
+    if (!primaryEmail?.value || primaryEmail.verified === false) {
+      return done(
+        new UnauthorizedException('Google account must provide a verified email address'),
+        false,
+      );
+    }
+
     const user = {
-      email: emails[0].value,
-      firstName: name?.givenName || profile.displayName || 'Google',
+      email: primaryEmail.value,
+      emailVerified: primaryEmail.verified !== false,
+      firstName: name?.givenName || profile?.displayName || 'Google',
       lastName: name?.familyName || 'User',
       picture: photos?.[0]?.value || null,
       accessToken,

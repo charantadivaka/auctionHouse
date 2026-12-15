@@ -484,5 +484,35 @@ describe('AuthService', () => {
         UnauthorizedException,
       );
     });
+
+    it('marks an existing unverified account as verified on Google OAuth login', async () => {
+      const unverifiedUser = makeUser({
+        id: 'user-unverified-1',
+        email: 'unverified@example.com',
+        isEmailVerified: false,
+        emailVerificationToken: 'hashed-ver-tok',
+        emailVerificationExpires: new Date(Date.now() + 60_000),
+      });
+      repo.findOneBy.mockResolvedValueOnce(unverifiedUser);
+
+      const res = await service.googleLogin({
+        user: {
+          email: 'unverified@example.com',
+          emailVerified: true,
+          firstName: 'Alice',
+          lastName: 'Smith',
+        },
+      });
+
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 'user-unverified-1' },
+        {
+          isEmailVerified: true,
+          emailVerificationToken: null,
+          emailVerificationExpires: null,
+        },
+      );
+      expect(res.user.isEmailVerified).toBe(true);
+    });
   });
 });
