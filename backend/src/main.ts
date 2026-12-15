@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -6,11 +7,19 @@ import { CategoriesService } from './categories/categories.service';
 import { CorsIoAdapter } from './common/adapters/cors-io.adapter';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { createCorsOriginValidator, parseAllowedOrigins } from './common/utils/cors.util';
+import { parseTrustProxySetting } from './common/utils/proxy.util';
 import helmet from 'helmet';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  const configService = app.get(ConfigService);
+  const trustProxy = parseTrustProxySetting(
+    configService.get<string>('TRUST_PROXY'),
+    configService.get<string>('NODE_ENV'),
+  );
+  app.set('trust proxy', trustProxy);
 
   // Enable shutdown hooks for graceful exit (e.g. BullMQ, TypeORM)
   app.enableShutdownHooks();
@@ -50,7 +59,6 @@ async function bootstrap() {
   );
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  const configService = app.get(ConfigService);
   const allowedOrigins = parseAllowedOrigins(
     configService.get<string>('FRONTEND_URL', 'http://localhost:3000'),
     configService.get<string>('CORS_ORIGINS'),
