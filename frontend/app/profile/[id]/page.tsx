@@ -40,7 +40,13 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
     setLoading(true);
     setError('');
     try {
-      const res = await api.patch('/users/me', form);
+      const trimmedAvatar = form.avatarUrl.trim();
+      const res = await api.patch('/users/me', {
+        name: form.name.trim(),
+        bio: form.bio,
+        location: form.location,
+        avatarUrl: trimmedAvatar === '' ? null : trimmedAvatar,
+      });
       await onSaved(res.data);
       onClose();
     } catch (err: any) {
@@ -67,20 +73,21 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="profile-name-input" className="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
-            <input id="profile-name-input" value={form.name} onChange={e => setForm(f => ({...f, name: e.target.value}))} className="input-field" />
+            <input id="profile-name-input" required minLength={2} maxLength={60} value={form.name} onChange={e => setForm(f => ({...f, name: e.target.value}))} className="input-field" />
           </div>
           <div>
             <label htmlFor="profile-bio-input" className="block text-sm font-medium text-gray-700 mb-1">Bio</label>
-            <textarea id="profile-bio-input" value={form.bio} onChange={e => setForm(f => ({...f, bio: e.target.value}))} rows={3} className="input-field resize-none" placeholder="Tell others about yourself..." />
+            <textarea id="profile-bio-input" maxLength={500} value={form.bio} onChange={e => setForm(f => ({...f, bio: e.target.value}))} rows={3} className="input-field resize-none" placeholder="Tell others about yourself..." />
           </div>
           <div>
             <label htmlFor="profile-location-input" className="block text-sm font-medium text-gray-700 mb-1">Location</label>
-            <input id="profile-location-input" value={form.location} onChange={e => setForm(f => ({...f, location: e.target.value}))} className="input-field" placeholder="e.g. New York, USA" />
+            <input id="profile-location-input" maxLength={100} value={form.location} onChange={e => setForm(f => ({...f, location: e.target.value}))} className="input-field" placeholder="e.g. New York, USA" />
           </div>
           <div>
             <label htmlFor="profile-avatar-input" className="block text-sm font-medium text-gray-700 mb-1">Avatar URL</label>
             <input
               id="profile-avatar-input"
+              maxLength={500}
               value={form.avatarUrl}
               onChange={e => {
                 setPreviewFailed(false);

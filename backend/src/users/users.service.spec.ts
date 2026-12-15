@@ -1,12 +1,26 @@
+jest.mock('@nestjs/swagger', () => {
+  const noop = () => () => {};
+  return {
+    ApiProperty: noop,
+    ApiPropertyOptional: noop,
+  };
+});
+
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ValidationPipe,
+} from '@nestjs/common';
 import { UsersService } from './users.service';
 import { User } from './user.entity';
 import { Follow } from './follow.entity';
 import { Auction } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
+import { UpdateProfileDto } from './dto/update-profile.dto';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -112,6 +126,31 @@ describe('UsersService', () => {
     expect(saved.name).toBe('New Name');
     expect(saved.bio).toBe('Old Bio');
     expect(saved.location).toBe('LA');
+  });
+
+  it('updateProfile clears avatarUrl when null is passed and UpdateProfileDto accepts empty/null avatarUrl', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true });
+    const parsedEmpty = await pipe.transform(
+      { name: '  Alice  ', avatarUrl: '   ' },
+      { type: 'body', metatype: UpdateProfileDto },
+    );
+    expect(parsedEmpty).toEqual({ name: 'Alice', avatarUrl: null });
+
+    await expect(
+      pipe.transform({ avatarUrl: 'not-a-url' }, { type: 'body', metatype: UpdateProfileDto }),
+    ).rejects.toThrow(BadRequestException);
+
+    usersRepo.findOneBy.mockResolvedValue({
+      id: 'u1',
+      name: 'Alice',
+      bio: null,
+      location: null,
+      phone: null,
+      avatarUrl: 'https://example.com/old.jpg',
+    });
+
+    const saved = await service.updateProfile('u1', parsedEmpty);
+    expect(saved.avatarUrl).toBeNull();
   });
 
   it('getDashboardStats aggregates auction, bid, and user stats', async () => {
