@@ -333,10 +333,22 @@ export class AuctionsService {
       if (newEndTime <= startTimeDate) {
         throw new BadRequestException('End time must be after start time');
       }
-      if (bidsCount > 0 && newEndTime.getTime() < Date.now()) {
-        throw new BadRequestException('Cannot set end time to the past when bids already exist');
-      }
-      if (newEndTime.getTime() !== new Date(auction.endTime).getTime()) {
+      if (newEndTime.getTime() !== prevEndTimeMs) {
+        if (bidsCount > 0) {
+          if (auction.auctionType === AuctionType.MANUAL) {
+            throw new BadRequestException(
+              'Cannot change end time on a manual auction after bids have been placed',
+            );
+          }
+          if (newEndTime.getTime() <= Date.now()) {
+            throw new BadRequestException(
+              'Cannot set end time to the past when bids already exist',
+            );
+          }
+          if (newEndTime.getTime() < prevEndTimeMs) {
+            throw new BadRequestException('Cannot shorten end time after bids have been placed');
+          }
+        }
         endTimeChanged = true;
         validatedEndTime = newEndTime;
       }
@@ -367,15 +379,17 @@ export class AuctionsService {
     }
 
     if (updateDto.categoryId) {
+      let resolvedCategory: Category | null = null;
       if (typeof this.dataSource?.getRepository === 'function') {
-        const category = await this.dataSource
+        resolvedCategory = await this.dataSource
           .getRepository(Category)
           .findOneBy({ id: updateDto.categoryId });
-        if (!category) {
+        if (!resolvedCategory) {
           throw new NotFoundException('Category not found');
         }
       }
-      auction.category = { id: updateDto.categoryId } as any;
+      auction.category = (resolvedCategory ?? { id: updateDto.categoryId }) as any;
+      auction.categoryId = updateDto.categoryId;
     }
 
     const saved = await this.auctionsRepository.save(auction);

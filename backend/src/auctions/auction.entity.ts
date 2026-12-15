@@ -51,6 +51,7 @@ export enum PaymentStatus {
 @Index('idx_auction_status_start_time', ['status', 'startTime'])
 @Index('idx_auction_status_created_at', ['status', 'createdAt'])
 @Index('idx_auction_status_current_price', ['status', 'currentPrice'])
+@Index('IDX_auctions_bidsCount', ['bidsCount'])
 export class Auction {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -69,10 +70,11 @@ export class Auction {
     eager: false,
     onDelete: 'SET NULL',
   })
+  @JoinColumn({ name: 'categoryId' })
   category: Category;
 
-  @Column({ nullable: true })
-  categoryId: string;
+  @Column({ type: 'uuid', nullable: true })
+  categoryId: string | null;
 
   @Column({
     type: 'enum',

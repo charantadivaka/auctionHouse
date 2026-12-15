@@ -742,4 +742,101 @@ describe('AuctionsService', () => {
       expect(result.ended).toHaveLength(1);
     });
   });
+
+  describe('update() category sync and post-bid endTime guards', () => {
+    it('syncs both category relation and categoryId when categoryId is updated', async () => {
+      const auction = makeAuction({
+        category: { id: 'cat-old', name: 'Old' } as any,
+        categoryId: 'cat-old',
+      });
+      const newCategory = { id: 'cat-new', name: 'Watches' };
+      repo.findOne.mockResolvedValueOnce(auction);
+      dataSource.getRepository
+        .mockReturnValueOnce({
+          count: jest.fn().mockResolvedValue(0),
+          findOneBy: jest.fn(),
+          increment: jest.fn(),
+        })
+        .mockReturnValueOnce({
+          count: jest.fn(),
+          findOneBy: jest.fn().mockResolvedValueOnce(newCategory),
+          increment: jest.fn(),
+        });
+      repo.save.mockImplementationOnce(async (entity) => entity);
+
+      const result = await service.update('auction-1', { categoryId: 'cat-new' }, 'seller-1');
+
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          category: newCategory,
+          categoryId: 'cat-new',
+        }),
+      );
+      expect(result.categoryId).toBe('cat-new');
+    });
+
+    it('rejects shortening endTime on a timed auction once bids exist', async () => {
+      const futureEnd = new Date(Date.now() + 3600_000);
+      const shorterFutureEnd = new Date(Date.now() + 60_000);
+      const auction = makeAuction({
+        auctionType: AuctionType.TIMED,
+        endTime: futureEnd,
+      });
+      repo.findOne.mockResolvedValueOnce(auction);
+      dataSource.getRepository.mockReturnValueOnce({
+        count: jest.fn().mockResolvedValue(1),
+        findOneBy: jest.fn(),
+        increment: jest.fn(),
+      });
+
+      await expect(
+        service.update('auction-1', { endTime: shorterFutureEnd.toISOString() }, 'seller-1'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects modifying endTime on a manual auction once bids exist', async () => {
+      const auction = makeAuction({
+        auctionType: AuctionType.MANUAL,
+        endTime: new Date(Date.now() + 3600_000),
+      });
+      const extendedEnd = new Date(Date.now() + 7200_000);
+      repo.findOne.mockResolvedValueOnce(auction);
+      dataSource.getRepository.mockReturnValueOnce({
+        count: jest.fn().mockResolvedValue(1),
+        findOneBy: jest.fn(),
+        increment: jest.fn(),
+      });
+
+      await expect(
+        service.update('auction-1', { endTime: extendedEnd.toISOString() }, 'seller-1'),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('allows extending endTime on a timed auction when bids exist and reschedules job', async () => {
+      const prevEnd = new Date(Date.now() + 3600_000);
+      const extendedEnd = new Date(Date.now() + 7200_000);
+      const auction = makeAuction({
+        auctionType: AuctionType.TIMED,
+        endTime: prevEnd,
+      });
+      repo.findOne.mockResolvedValueOnce(auction);
+      dataSource.getRepository.mockReturnValueOnce({
+        count: jest.fn().mockResolvedValue(2),
+        findOneBy: jest.fn(),
+        increment: jest.fn(),
+      });
+      repo.save.mockImplementationOnce(async (entity) => entity);
+
+      await service.update('auction-1', { endTime: extendedEnd.toISOString() }, 'seller-1');
+
+      expect(queue.remove).toHaveBeenCalledWith(`auction-auction-1-${prevEnd.getTime()}`);
+      expect(queue.add).toHaveBeenCalledWith(
+        'endAuction',
+        { auctionId: 'auction-1' },
+        expect.objectContaining({
+          jobId: `auction-auction-1-${extendedEnd.getTime()}`,
+        }),
+      );
+    });
+  });
 });
