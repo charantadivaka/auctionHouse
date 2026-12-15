@@ -399,8 +399,8 @@ export class AuthService {
     };
   }
 
-  async googleLogin(req: any) {
-    if (!req.user) {
+  private async resolveGoogleUser(req: any): Promise<User> {
+    if (!req.user || !req.user.email) {
       throw new UnauthorizedException('No user from google');
     }
 
@@ -423,10 +423,61 @@ export class AuthService {
       throw new UnauthorizedException('Your account has been suspended');
     }
 
+    return user;
+  }
+
+  async googleLogin(req: any) {
+    const user = await this.resolveGoogleUser(req);
+
     const accessToken = this.generateAccessToken(user);
     const refreshToken = this.generateRefreshToken(user);
-    user.refreshToken = await bcrypt.hash(this.hashToken(refreshToken), 10);
-    await this.usersRepository.save(user);
+    const hashedRefresh = await bcrypt.hash(this.hashToken(refreshToken), 10);
+    await this.usersRepository.update({ id: user.id }, { refreshToken: hashedRefresh });
+
+    return {
+      token: accessToken,
+      refreshToken,
+      user: this.sanitizeUser(user),
+    };
+  }
+
+  async createGoogleOAuthCode(req: any): Promise<string> {
+    const user = await this.resolveGoogleUser(req);
+    const code = crypto.randomBytes(32).toString('hex');
+    await this.redis.set(`oauth_code:${code}`, user.id, 'EX', 60);
+    return code;
+  }
+
+  async exchangeGoogleOAuthCode(code: string) {
+    const trimmed = typeof code === 'string' ? code.trim() : '';
+    if (!trimmed) {
+      throw new UnauthorizedException('OAuth exchange code is required');
+    }
+
+    const key = `oauth_code:${trimmed}`;
+    let userId: string | null = null;
+    if (typeof (this.redis as any).getdel === 'function') {
+      userId = await (this.redis as any).getdel(key);
+    } else {
+      userId = await this.redis.get(key);
+      if (userId) {
+        await this.redis.del(key);
+      }
+    }
+
+    if (!userId) {
+      throw new UnauthorizedException('Invalid or expired OAuth sign-in code');
+    }
+
+    const user = await this.findUserWithSelect({ id: userId });
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Account is inactive or suspended');
+    }
+
+    const accessToken = this.generateAccessToken(user);
+    const refreshToken = this.generateRefreshToken(user);
+    const hashedRefresh = await bcrypt.hash(this.hashToken(refreshToken), 10);
+    await this.usersRepository.update({ id: user.id }, { refreshToken: hashedRefresh });
 
     return {
       token: accessToken,

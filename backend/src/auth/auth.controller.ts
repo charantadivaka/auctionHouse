@@ -26,6 +26,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ResendOtpDto } from './dto/resend-otp.dto';
+import { GoogleExchangeDto } from './dto/google-exchange.dto';
 import { getCookieFromRequest } from '../common/utils/cookie.util';
 
 const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -33,25 +34,57 @@ const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) { }
+  constructor(private readonly authService: AuthService) {}
+
+  private getRefreshCookieOptions() {
+    const isProd = process.env.NODE_ENV === 'production';
+    const configuredSameSite = process.env.COOKIE_SAME_SITE?.toLowerCase();
+    let sameSite: 'lax' | 'strict' | 'none' = 'lax';
+    if (
+      configuredSameSite === 'lax' ||
+      configuredSameSite === 'strict' ||
+      configuredSameSite === 'none'
+    ) {
+      sameSite = configuredSameSite;
+    } else if (isProd) {
+      const frontendUrl = process.env.FRONTEND_URL || '';
+      const backendUrl = process.env.BACKEND_URL || '';
+      try {
+        if (frontendUrl && backendUrl) {
+          const fe = new URL(frontendUrl);
+          const be = new URL(backendUrl);
+          if (fe.protocol === 'https:' && be.protocol === 'https:') {
+            const feBase = fe.hostname.split('.').slice(-2).join('.');
+            const beBase = be.hostname.split('.').slice(-2).join('.');
+            if (feBase !== beBase) {
+              sameSite = 'none';
+            }
+          }
+        }
+      } catch {
+        // Keep 'lax' fallback if URLs cannot be parsed
+      }
+    }
+
+    const domain = process.env.COOKIE_DOMAIN?.trim() || undefined;
+    return {
+      httpOnly: true,
+      secure: isProd || sameSite === 'none',
+      sameSite,
+      path: '/auth',
+      ...(domain ? { domain } : {}),
+    };
+  }
 
   private setRefreshCookie(res: Response, refreshToken: string) {
     res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/auth',
+      ...this.getRefreshCookieOptions(),
       maxAge: REFRESH_COOKIE_MAX_AGE_MS,
     });
   }
 
   private clearRefreshCookie(res: Response) {
-    res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/auth',
-    });
+    res.clearCookie('refreshToken', this.getRefreshCookieOptions());
   }
 
   /** POST /auth/register */
@@ -205,52 +238,41 @@ export class AuthController {
   })
   @Get('google')
   @UseGuards(AuthGuard('google'))
-  async googleAuth(@Req() _req) { }
+  async googleAuth(@Req() _req) {}
 
   @ApiOperation({
     summary: 'Google OAuth callback',
-    description: 'Handled by Google. Sets cookies and redirects to frontend.',
+    description: 'Handled by Google. Issues a one-time exchange code and redirects to frontend.',
   })
   @Get('google/callback')
   @UseGuards(AuthGuard('google'))
   async googleAuthRedirect(@Req() req: Request, @Res() res: Response) {
-    const { token, refreshToken } = await this.authService.googleLogin(req);
+    const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    try {
+      const code = await this.authService.createGoogleOAuthCode(req);
+      res.redirect(`${frontendUrl}/auth/callback?code=${encodeURIComponent(code)}`);
+    } catch {
+      res.redirect(`${frontendUrl}/login?error=OAuthFailed`);
+    }
+  }
 
-    // ⚠️  KNOWN RISK — non-HttpOnly access token cookie
-    //
-    // Why httpOnly: false here?
-    //   After Google redirects back to this callback, the browser lands on the
-    //   backend URL (/auth/google/callback). We need to hand the access token to
-    //   the Next.js frontend so AuthContext can hydrate the session. The only
-    //   practical cross-origin mechanism available at redirect time is a readable
-    //   cookie that the frontend's /auth/callback page can read with js-cookie
-    //   and then immediately move into an in-memory / Authorization-header flow.
-    //
-    // What is the risk?
-    //   Any JavaScript running on the frontend origin can read this cookie via
-    //   document.cookie for up to 15 minutes. If an XSS vulnerability existed,
-    //   an attacker could steal the token during that window.
-    //
-    // Mitigations already in place:
-    //   1. The cookie is short-lived (15 minutes, matching the JWT expiry).
-    //   2. A Content-Security-Policy is enforced on the frontend
-    //      (next.config.js headers) to block unauthorised script execution,
-    //      which is the prerequisite for any XSS-based token theft.
-    //   3. The refresh token is always HttpOnly and is never readable by JS.
-    //
-    // Future improvement:
-    //   Replace this cookie with a one-time code exchanged server-side, or
-    //   use a nonce-based CSP so 'unsafe-inline' scripts are disallowed,
-    //   further reducing the XSS attack surface.
-    res.cookie('token', token, {
-      httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 15 * 60 * 1000,
-    });
+  /** POST /auth/google/exchange — exchange one-time OAuth code for JWT + HttpOnly refresh cookie */
+  @ApiOperation({
+    summary: 'Exchange Google OAuth one-time code',
+    description:
+      'Exchanges the short-lived code from /auth/google/callback for an access JWT and HttpOnly refresh cookie.',
+  })
+  @ApiResponse({ status: 200, description: 'Returns { token, user } and sets HttpOnly cookie.' })
+  @ApiResponse({ status: 401, description: 'Invalid or expired OAuth code.' })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('google/exchange')
+  async exchangeGoogleCode(
+    @Body() dto: GoogleExchangeDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { token, refreshToken, user } = await this.authService.exchangeGoogleOAuthCode(dto.code);
     this.setRefreshCookie(res, refreshToken);
-
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-    res.redirect(`${frontendUrl}/auth/callback`);
+    return { token, user };
   }
 }

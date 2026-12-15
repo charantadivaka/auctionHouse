@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, Suspense } from 'react';
+import { useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Cookies from 'js-cookie';
 import { api } from '@/lib/api';
@@ -10,13 +10,31 @@ function AuthCallbackContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { login } = useAuth();
+  const exchangedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const token = Cookies.get('token') || searchParams.get('token');
+    const code = searchParams.get('code');
+    if (code) {
+      if (exchangedRef.current === code) return;
+      exchangedRef.current = code;
 
+      api
+        .post('/auth/google/exchange', { code })
+        .then((res) => {
+          login(res.data.token, res.data.user);
+          router.push('/dashboard');
+        })
+        .catch(() => {
+          router.push('/login?error=OAuthFailed');
+        });
+      return;
+    }
+
+    const token = Cookies.get('token') || searchParams.get('token');
     if (token) {
-      api.get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-        .then(res => {
+      api
+        .get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+        .then((res) => {
           login(token, res.data);
           router.push('/dashboard');
         })

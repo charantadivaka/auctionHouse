@@ -453,4 +453,36 @@ describe('AuthService', () => {
       expect(res.message).toContain('verification link');
     });
   });
+
+  describe('Google OAuth one-time code exchange', () => {
+    it('creates a short-lived single-use OAuth code in Redis and exchanges it once', async () => {
+      const user = makeUser({ id: 'user-oauth-1', email: 'oauth@example.com' });
+      repo.findOneBy.mockResolvedValue(user);
+
+      const code = await service.createGoogleOAuthCode({
+        user: { email: 'oauth@example.com', firstName: 'OAuth', lastName: 'User' },
+      });
+
+      expect(typeof code).toBe('string');
+      expect(redisClient.set).toHaveBeenCalledWith(`oauth_code:${code}`, 'user-oauth-1', 'EX', 60);
+
+      redisClient.get.mockResolvedValueOnce('user-oauth-1');
+      const exchanged = await service.exchangeGoogleOAuthCode(code);
+      expect(redisClient.del).toHaveBeenCalledWith(`oauth_code:${code}`);
+      expect(exchanged).toEqual(
+        expect.objectContaining({
+          token: 'mock-token',
+          refreshToken: 'mock-token',
+          user: expect.objectContaining({ id: 'user-oauth-1' }),
+        }),
+      );
+    });
+
+    it('rejects expired or unknown OAuth exchange codes', async () => {
+      redisClient.get.mockResolvedValueOnce(null);
+      await expect(service.exchangeGoogleOAuthCode('missing-code')).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+  });
 });

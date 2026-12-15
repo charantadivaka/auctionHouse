@@ -22,6 +22,8 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
     refreshTokens: jest.fn(),
     logout: jest.fn(),
     googleLogin: jest.fn(),
+    createGoogleOAuthCode: jest.fn(),
+    exchangeGoogleOAuthCode: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -94,5 +96,37 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
       expect.objectContaining({ httpOnly: true, path: '/auth' }),
     );
     expect(authService.logout).toHaveBeenCalledWith('u-1');
+  });
+
+  it('googleAuthRedirect() redirects with one-time code without setting non-HttpOnly token cookie', async () => {
+    authService.createGoogleOAuthCode.mockResolvedValue('oauth-code-123');
+    const req: any = { user: { email: 'a@b.com' } };
+    const res: any = { cookie: jest.fn(), redirect: jest.fn() };
+
+    await controller.googleAuthRedirect(req, res);
+
+    expect(res.cookie).not.toHaveBeenCalled();
+    expect(res.redirect).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/callback?code=oauth-code-123'),
+    );
+  });
+
+  it('exchangeGoogleCode() sets HttpOnly refreshToken cookie and returns { token, user }', async () => {
+    authService.exchangeGoogleOAuthCode.mockResolvedValue({
+      token: 'access-oauth',
+      refreshToken: 'refresh-oauth',
+      user: { id: 'u-1', email: 'a@b.com' },
+    });
+    const res: any = { cookie: jest.fn() };
+
+    const result = await controller.exchangeGoogleCode({ code: 'oauth-code-123' }, res);
+
+    expect(authService.exchangeGoogleOAuthCode).toHaveBeenCalledWith('oauth-code-123');
+    expect(res.cookie).toHaveBeenCalledWith(
+      'refreshToken',
+      'refresh-oauth',
+      expect.objectContaining({ httpOnly: true, path: '/auth' }),
+    );
+    expect(result).toEqual({ token: 'access-oauth', user: { id: 'u-1', email: 'a@b.com' } });
   });
 });
