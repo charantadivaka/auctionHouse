@@ -560,19 +560,37 @@ export class AuthService {
 
   async forgotPassword(email: string) {
     const normalizedEmail = this.normalizeEmail(email);
+    const cooldownKey = `reset_cooldown:${normalizedEmail}`;
+    const onCooldown = await this.redis.get(cooldownKey);
+    if (onCooldown) {
+      throw new BadRequestException('Please wait before requesting another password reset email.');
+    }
+
     const user = await this.findUserWithSelect({ email: normalizedEmail });
-    // Always return success to prevent email enumeration
-    if (!user) return { message: 'If this email exists, a reset link has been sent.' };
+    // Always set cooldown and return success to prevent email enumeration
+    if (!user) {
+      await this.redis.set(cooldownKey, '1', 'EX', 60);
+      return { message: 'If this email exists, a reset link has been sent.' };
+    }
 
     const token = crypto.randomBytes(32).toString('hex');
     user.resetPasswordToken = await bcrypt.hash(token, 10);
     user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
     await this.usersRepository.save(user);
+    await this.redis.set(cooldownKey, '1', 'EX', 60);
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL', 'http://localhost:3000');
     const resetLink = `${frontendUrl}/reset-password?token=${token}&email=${encodeURIComponent(normalizedEmail)}`;
 
-    await this.mailService.sendPasswordReset(normalizedEmail, resetLink);
+    try {
+      await this.mailService.sendPasswordReset(normalizedEmail, resetLink);
+    } catch (err) {
+      await this.usersRepository
+        .update({ id: user.id }, { resetPasswordToken: null, resetPasswordExpires: null })
+        .catch(() => null);
+      await this.redis.del(cooldownKey).catch(() => null);
+      throw err;
+    }
 
     return { message: 'If this email exists, a reset link has been sent.' };
   }

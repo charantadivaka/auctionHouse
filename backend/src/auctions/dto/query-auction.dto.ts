@@ -1,7 +1,8 @@
-import { IsOptional, IsString, IsEnum, IsNumberString, IsIn } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString, IsEnum, IsIn, IsNumber, Min, Max } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { AuctionStatus, AuctionCondition, AuctionType } from '../auction.entity';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { PaginationQueryDto, toOptionalNumber } from '../../common/dto/pagination-query.dto';
 
 export const AUCTION_SORT_OPTIONS = [
   'price_asc',
@@ -48,15 +49,31 @@ export class QueryAuctionDto extends PaginationQueryDto {
   @IsEnum(AuctionType)
   auctionType?: AuctionType;
 
-  @ApiPropertyOptional({ example: '100', description: 'Minimum current price filter (USD)' })
+  @ApiPropertyOptional({
+    example: 100,
+    minimum: 0,
+    maximum: 99999999.99,
+    description: 'Minimum current price filter (USD)',
+  })
   @IsOptional()
-  @IsNumberString()
-  minPrice?: string;
+  @Transform(toOptionalNumber)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(99999999.99)
+  minPrice?: number;
 
-  @ApiPropertyOptional({ example: '5000', description: 'Maximum current price filter (USD)' })
+  @ApiPropertyOptional({
+    example: 5000,
+    minimum: 0,
+    maximum: 99999999.99,
+    description: 'Maximum current price filter (USD)',
+  })
   @IsOptional()
-  @IsNumberString()
-  maxPrice?: string;
+  @Transform(toOptionalNumber)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(99999999.99)
+  maxPrice?: number;
 
   @ApiPropertyOptional({
     example: 'ending_soon',

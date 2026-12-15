@@ -81,15 +81,15 @@ export class UsersController {
   @ApiOperation({ summary: "Get a user's followers" })
   @ApiParam({ name: 'id', description: 'User UUID' })
   @Get(':id/followers')
-  async getFollowers(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.getFollowers(id);
+  async getFollowers(@Param('id', ParseUUIDPipe) id: string, @Query() query: PaginationQueryDto) {
+    return this.usersService.getFollowers(id, query.page ?? 1, query.limit ?? 20);
   }
 
   @ApiOperation({ summary: 'Get users that a user is following' })
   @ApiParam({ name: 'id', description: 'User UUID' })
   @Get(':id/following')
-  async getFollowing(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.getFollowing(id);
+  async getFollowing(@Param('id', ParseUUIDPipe) id: string, @Query() query: PaginationQueryDto) {
+    return this.usersService.getFollowing(id, query.page ?? 1, query.limit ?? 20);
   }
 
   @ApiBearerAuth('JWT')

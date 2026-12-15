@@ -149,6 +149,21 @@ describe('AuctionsService', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('should throw BadRequestException if auction duration exceeds 365 days', async () => {
+      await expect(
+        service.create(
+          {
+            title: 'T',
+            description: 'D',
+            startingPrice: 10,
+            endTime: new Date(Date.now() + 366 * 24 * 60 * 60 * 1000).toISOString(),
+            auctionType: AuctionType.TIMED,
+          } as any,
+          'user-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 
   // ── findOne() ─────────────────────────────────────────────────────────────
@@ -616,6 +631,29 @@ describe('AuctionsService', () => {
       });
       expect(qb.orderBy).toHaveBeenCalledWith('auction.auctionType', 'DESC');
       expect(qb.addOrderBy).toHaveBeenCalledWith('auction.endTime', 'ASC');
+    });
+
+    it('should apply minPrice filter when minPrice is 0', async () => {
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+      };
+      repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+      await service.findAll({ minPrice: 0, maxPrice: 500 });
+      expect(qb.andWhere).toHaveBeenCalledWith('auction.currentPrice >= :minPrice', {
+        minPrice: 0,
+      });
+      expect(qb.andWhere).toHaveBeenCalledWith('auction.currentPrice <= :maxPrice', {
+        maxPrice: 500,
+      });
     });
   });
 

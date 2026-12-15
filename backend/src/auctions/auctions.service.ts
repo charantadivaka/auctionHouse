@@ -25,6 +25,8 @@ import { NotificationType } from '../notifications/notification.entity';
 import { CloudinaryService } from '../uploads/cloudinary.service';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
+const MAX_AUCTION_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
+
 @Injectable()
 export class AuctionsService {
   constructor(
@@ -50,7 +52,10 @@ export class AuctionsService {
 
     const endTimeDate = createAuctionDto.endTime
       ? new Date(createAuctionDto.endTime)
-      : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      : new Date(Date.now() + MAX_AUCTION_DURATION_MS);
+    if (isNaN(endTimeDate.getTime())) {
+      throw new BadRequestException('Invalid endTime date format');
+    }
     if (endTimeDate <= new Date()) {
       throw new BadRequestException('End time must be in the future');
     }
@@ -58,8 +63,14 @@ export class AuctionsService {
     const startTimeDate = createAuctionDto.startTime
       ? new Date(createAuctionDto.startTime)
       : new Date();
+    if (isNaN(startTimeDate.getTime())) {
+      throw new BadRequestException('Invalid startTime date format');
+    }
     if (startTimeDate >= endTimeDate) {
       throw new BadRequestException('Start time must be before end time');
+    }
+    if (endTimeDate.getTime() - startTimeDate.getTime() > MAX_AUCTION_DURATION_MS) {
+      throw new BadRequestException('Auction duration cannot exceed 365 days');
     }
 
     const auction = this.auctionsRepository.create({
@@ -172,11 +183,11 @@ export class AuctionsService {
       qb.andWhere('auction.auctionType = :auctionType', { auctionType });
     }
 
-    if (minPrice) {
+    if (minPrice !== undefined) {
       qb.andWhere('auction.currentPrice >= :minPrice', { minPrice: Number(minPrice) });
     }
 
-    if (maxPrice) {
+    if (maxPrice !== undefined) {
       qb.andWhere('auction.currentPrice <= :maxPrice', { maxPrice: Number(maxPrice) });
     }
 
@@ -332,6 +343,9 @@ export class AuctionsService {
       const startTimeDate = new Date(auction.startTime);
       if (newEndTime <= startTimeDate) {
         throw new BadRequestException('End time must be after start time');
+      }
+      if (newEndTime.getTime() - startTimeDate.getTime() > MAX_AUCTION_DURATION_MS) {
+        throw new BadRequestException('Auction duration cannot exceed 365 days');
       }
       if (newEndTime.getTime() !== prevEndTimeMs) {
         if (bidsCount > 0) {

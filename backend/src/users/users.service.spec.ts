@@ -43,6 +43,7 @@ describe('UsersService', () => {
   const followRepo = {
     findOne: jest.fn(),
     find: jest.fn(),
+    findAndCount: jest.fn(),
   };
 
   const makeManager = () => {
@@ -226,28 +227,42 @@ describe('UsersService', () => {
     expect(res).toEqual({ message: 'Unfollowed successfully' });
   });
 
-  it('getFollowers and getFollowing return sanitized public user summaries', async () => {
-    followRepo.find.mockResolvedValueOnce([
-      {
-        follower: {
-          id: 'u2',
-          name: 'Bob',
-          email: 'bob@secret.com',
-          password: 'hash',
-          isEmailVerified: true,
+  it('getFollowers and getFollowing return paginated, sanitized public user summaries', async () => {
+    followRepo.findAndCount.mockResolvedValueOnce([
+      [
+        {
+          follower: {
+            id: 'u2',
+            name: 'Bob',
+            email: 'bob@secret.com',
+            password: 'hash',
+            isEmailVerified: true,
+          },
         },
-      },
+      ],
+      1,
     ]);
-    const followers = await service.getFollowers('u1');
-    expect(followers[0]).not.toHaveProperty('email');
-    expect(followers[0]).not.toHaveProperty('password');
-    expect(followers[0].name).toBe('Bob');
+    const followers = await service.getFollowers('u1', 1, 10);
+    expect(followers.total).toBe(1);
+    expect(followers.page).toBe(1);
+    expect(followers.limit).toBe(10);
+    expect(followers.totalPages).toBe(1);
+    expect(followers.data[0]).not.toHaveProperty('email');
+    expect(followers.data[0]).not.toHaveProperty('password');
+    expect(followers.data[0].name).toBe('Bob');
 
-    followRepo.find.mockResolvedValueOnce([
-      { following: { id: 'u3', name: 'Cara', email: 'cara@secret.com', isEmailVerified: true } },
+    followRepo.findAndCount.mockResolvedValueOnce([
+      [{ following: { id: 'u3', name: 'Cara', email: 'cara@secret.com', isEmailVerified: true } }],
+      1,
     ]);
-    const following = await service.getFollowing('u1');
-    expect(following[0]).not.toHaveProperty('email');
-    expect(following[0].name).toBe('Cara');
+    const following = await service.getFollowing('u1', 2, 200);
+    expect(followRepo.findAndCount).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        skip: 100,
+        take: 100,
+      }),
+    );
+    expect(following.data[0]).not.toHaveProperty('email');
+    expect(following.data[0].name).toBe('Cara');
   });
 });

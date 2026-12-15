@@ -2,7 +2,7 @@ import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
-const toOptionalNumber = ({ value }: { value: unknown }): number | undefined => {
+export const toOptionalNumber = ({ value }: { value: unknown }): number | undefined => {
   if (value === undefined || value === null) return undefined;
   if (typeof value === 'string') {
     const trimmed = value.trim();

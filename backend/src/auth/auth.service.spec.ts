@@ -247,22 +247,57 @@ describe('AuthService', () => {
   // ── forgotPassword() ──────────────────────────────────────────────────────
 
   describe('forgotPassword()', () => {
-    it('should return success message even for non-existent email (enumeration guard)', async () => {
+    it('should return success message and set cooldown even for non-existent email (enumeration guard)', async () => {
+      redisClient.get.mockResolvedValueOnce(null);
       repo.findOneBy.mockResolvedValue(null);
       const result = await service.forgotPassword('nobody@example.com');
       expect(result.message).toContain('reset link has been sent');
+      expect(redisClient.set).toHaveBeenCalledWith(
+        'reset_cooldown:nobody@example.com',
+        '1',
+        'EX',
+        60,
+      );
       expect(mailService.sendPasswordReset).not.toHaveBeenCalled();
     });
 
-    it('should send reset email for existing user', async () => {
+    it('should send reset email for existing user and set 60s Redis cooldown', async () => {
+      redisClient.get.mockResolvedValueOnce(null);
       const user = makeUser();
       repo.findOneBy.mockResolvedValue(user);
       repo.save.mockResolvedValue(user);
       await service.forgotPassword('test@example.com');
+      expect(redisClient.set).toHaveBeenCalledWith(
+        'reset_cooldown:test@example.com',
+        '1',
+        'EX',
+        60,
+      );
       expect(mailService.sendPasswordReset).toHaveBeenCalledWith(
         'test@example.com',
         expect.stringContaining('/reset-password'),
       );
+    });
+
+    it('should reject forgotPassword during active per-email cooldown', async () => {
+      redisClient.get.mockResolvedValueOnce('1');
+      await expect(service.forgotPassword('test@example.com')).rejects.toThrow(BadRequestException);
+      expect(mailService.sendPasswordReset).not.toHaveBeenCalled();
+    });
+
+    it('should clear reset token fields and cooldown if mail delivery fails', async () => {
+      redisClient.get.mockResolvedValueOnce(null);
+      const user = makeUser();
+      repo.findOneBy.mockResolvedValue(user);
+      repo.save.mockResolvedValue(user);
+      mailService.sendPasswordReset.mockRejectedValueOnce(new Error('SMTP failure'));
+
+      await expect(service.forgotPassword('test@example.com')).rejects.toThrow('SMTP failure');
+      expect(repo.update).toHaveBeenCalledWith(
+        { id: 'user-1' },
+        { resetPasswordToken: null, resetPasswordExpires: null },
+      );
+      expect(redisClient.del).toHaveBeenCalledWith('reset_cooldown:test@example.com');
     });
   });
 

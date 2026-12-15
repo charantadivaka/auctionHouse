@@ -209,19 +209,35 @@ export class UsersService {
     };
   }
 
-  async getFollowers(userId: string) {
-    const follows = await this.followRepository.find({
-      where: { following: { id: userId } },
-      relations: ['follower'],
+  private async getFollowList(
+    where: Record<string, unknown>,
+    relation: 'follower' | 'following',
+    page = 1,
+    limit = 20,
+  ) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
+    const [follows, total] = await this.followRepository.findAndCount({
+      where,
+      relations: [relation],
+      order: { createdAt: 'DESC' },
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
     });
-    return follows.map((f) => this.sanitizePublicUser(f.follower));
+    return {
+      data: follows.map((f) => this.sanitizePublicUser(f[relation])),
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+    };
   }
 
-  async getFollowing(userId: string) {
-    const follows = await this.followRepository.find({
-      where: { follower: { id: userId } },
-      relations: ['following'],
-    });
-    return follows.map((f) => this.sanitizePublicUser(f.following));
+  async getFollowers(userId: string, page = 1, limit = 20) {
+    return this.getFollowList({ following: { id: userId } }, 'follower', page, limit);
+  }
+
+  async getFollowing(userId: string, page = 1, limit = 20) {
+    return this.getFollowList({ follower: { id: userId } }, 'following', page, limit);
   }
 }

@@ -76,4 +76,29 @@ describe('Auction DTOs (image URL and field bounds validation)', () => {
     const errors = await validate(invalid);
     expect(errors.map((e) => e.property)).toEqual(expect.arrayContaining(['page', 'limit']));
   });
+
+  it('validates minPrice and maxPrice numeric bounds and decimal precision on QueryAuctionDto', async () => {
+    const valid = plainToInstance(QueryAuctionDto, { minPrice: '0', maxPrice: '99999999.99' });
+    expect(await validate(valid)).toHaveLength(0);
+    expect(valid.minPrice).toBe(0);
+    expect(valid.maxPrice).toBe(99999999.99);
+
+    const overflow = plainToInstance(QueryAuctionDto, {
+      minPrice: '-1',
+      maxPrice: '100000000',
+    });
+    const overflowErrors = await validate(overflow);
+    expect(overflowErrors.map((e) => e.property)).toEqual(
+      expect.arrayContaining(['minPrice', 'maxPrice']),
+    );
+
+    const nonNumeric = plainToInstance(QueryAuctionDto, {
+      minPrice: 'abc',
+      maxPrice: '10.123',
+    });
+    const nonNumericErrors = await validate(nonNumeric);
+    expect(nonNumericErrors.map((e) => e.property)).toEqual(
+      expect.arrayContaining(['minPrice', 'maxPrice']),
+    );
+  });
 });
