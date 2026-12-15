@@ -216,7 +216,7 @@ export default function AuctionDetails() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 
   const [auction, setAuction] = useState<Auction | null>(null);
   const [bids, setBids] = useState<Bid[]>([]);
@@ -320,6 +320,7 @@ export default function AuctionDetails() {
   }, [id, mergeLiveAuction]);
 
   useEffect(() => {
+    if (authLoading) return;
     let active = true;
     const loadInitial = async () => {
       setFetchError(null);
@@ -356,7 +357,7 @@ export default function AuctionDetails() {
     return () => {
       active = false;
     };
-  }, [id, user, syncAuctionAndBids, reloadKey]);
+  }, [id, user, authLoading, syncAuctionAndBids, reloadKey]);
 
   useEffect(() => {
     if (!id) return;

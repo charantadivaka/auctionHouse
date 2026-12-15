@@ -1,9 +1,11 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
 import Cookies from 'js-cookie';
 import { api } from '@/lib/api';
 import { socketManager } from '@/lib/socket';
+import { isProtectedPath } from '@/lib/auth-routes';
 
 export interface User {
   id: string;
@@ -71,8 +73,46 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   useEffect(() => {
     let active = true;
+    const clearClientSession = () => {
+      Cookies.remove('token');
+      Cookies.remove('auth_session');
+      delete api.defaults.headers.common['Authorization'];
+      try {
+        localStorage.removeItem('auth_session');
+      } catch {}
+    };
+
     const fetchUser = async () => {
-      const token = Cookies.get('token');
+      let token = Cookies.get('token');
+      const hasSessionHint =
+        Cookies.get('auth_session') === '1' ||
+        (typeof window !== 'undefined' && localStorage.getItem('auth_session') === '1');
+
+      if (!token && hasSessionHint) {
+        try {
+          const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+          const refreshRes = await axios.post(
+            `${apiUrl}/auth/refresh`,
+            {},
+            { withCredentials: true },
+          );
+          if (refreshRes.data?.token) {
+            token = refreshRes.data.token;
+            const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+            Cookies.set('token', token!, { expires: 7, sameSite: 'lax', secure });
+            api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+          }
+        } catch {
+          if (!active) return;
+          clearClientSession();
+          if (typeof window !== 'undefined' && isProtectedPath(window.location.pathname)) {
+            const redirectTarget = `${window.location.pathname}${window.location.search}`;
+            window.location.replace(`/login?redirect=${encodeURIComponent(redirectTarget)}`);
+            return;
+          }
+        }
+      }
+
       if (token) {
         try {
           const res = await api.get('/auth/me');
@@ -81,8 +121,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof window !== 'undefined') socketManager.reconnectAll();
         } catch {
           if (!active) return;
-          Cookies.remove('token');
-          delete api.defaults.headers.common['Authorization'];
+          clearClientSession();
         }
       }
       if (active) setLoading(false);
@@ -100,8 +139,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === 'auth_logout') {
         Cookies.remove('token');
-        Cookies.remove('refreshToken');
+        Cookies.remove('auth_session');
         delete api.defaults.headers.common['Authorization'];
+        try {
+          localStorage.removeItem('auth_session');
+        } catch {}
         setUser(null);
         setUnreadCount(0);
         socketManager.disconnectAll();
@@ -140,9 +182,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const login = useCallback((token: string, userData: User, rememberMe: boolean = true) => {
     const secure = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    const tokenExpiry = rememberMe ? 7 : 1;
+    const tokenExpiry = rememberMe ? 30 : 1;
     Cookies.set('token', token, { expires: tokenExpiry, sameSite: 'lax', secure });
-    Cookies.remove('refreshToken');
+    Cookies.set('auth_session', '1', { expires: tokenExpiry, sameSite: 'lax', secure });
+    try {
+      localStorage.setItem('auth_session', '1');
+    } catch {}
     api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
     setUser(userData);
     socketManager.reconnectAll();
@@ -152,9 +197,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const logout = useCallback(async () => {
     await api.post('/auth/logout').catch(() => null);
     Cookies.remove('token');
-    Cookies.remove('refreshToken');
+    Cookies.remove('auth_session');
     delete api.defaults.headers.common['Authorization'];
     try {
+      localStorage.removeItem('auth_session');
       localStorage.setItem('auth_logout', String(Date.now()));
     } catch {}
     setUser(null);

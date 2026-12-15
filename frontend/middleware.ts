@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { GUEST_ONLY_PATHS, isProtectedPath } from '@/lib/auth-routes';
 
 interface DecodedTokenPayload {
   sub?: string;
@@ -6,10 +7,6 @@ interface DecodedTokenPayload {
   type?: string;
   exp?: number;
 }
-
-const PROTECTED_PREFIXES = ['/dashboard', '/watchlist', '/notifications', '/auctions/create', '/admin'];
-const AUCTION_EDIT_PATTERN = /^\/auctions\/[^/]+\/edit(?:\/|$)/;
-const GUEST_ONLY_PATHS = ['/login', '/register'];
 
 function decodeJwtPayload(token: string): DecodedTokenPayload | null {
   try {
@@ -25,18 +22,11 @@ function decodeJwtPayload(token: string): DecodedTokenPayload | null {
   }
 }
 
-function isProtectedPath(pathname: string): boolean {
-  return (
-    PROTECTED_PREFIXES.some(
-      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-    ) || AUCTION_EDIT_PATTERN.test(pathname)
-  );
-}
-
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const token = request.cookies.get('token')?.value;
   const refreshToken = request.cookies.get('refreshToken')?.value;
+  const hasSessionHint = request.cookies.get('auth_session')?.value === '1';
 
   const payload = token ? decodeJwtPayload(token) : null;
   const hasAccessStructure = Boolean(payload?.sub && payload?.type === 'access');
@@ -45,7 +35,7 @@ export function middleware(request: NextRequest) {
   );
 
   if (isProtectedPath(pathname)) {
-    if (!hasAccessStructure && !refreshToken) {
+    if (!hasAccessStructure && !refreshToken && !hasSessionHint) {
       const loginUrl = new URL('/login', request.url);
       loginUrl.searchParams.set('redirect', `${pathname}${search}`);
       return NextResponse.redirect(loginUrl);

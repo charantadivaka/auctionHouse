@@ -76,6 +76,104 @@ test.describe('AuctionHouse Frontend E2E', () => {
     await expect(page).toHaveURL('http://127.0.0.1:3100/');
   });
 
+  test('does not redirect public pages to /login on failed refresh and silently refreshes /dashboard via auth_session', async ({
+    page,
+  }) => {
+    const staleToken = makeAccessJwt('user', 'stale-user');
+    await page.context().addCookies([
+      {
+        name: 'token',
+        value: staleToken,
+        domain: '127.0.0.1',
+        path: '/',
+      },
+    ]);
+
+    await page.route('**/categories', (r) =>
+      r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+    );
+    await page.route('**/auctions?**', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 12, totalPages: 0 }),
+      }),
+    );
+    await page.route('**/auth/me', (r) =>
+      r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Unauthorized"}' }),
+    );
+    await page.route('**/auth/refresh', (r) =>
+      r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"Expired"}' }),
+    );
+
+    await page.goto('/');
+    await expect(page).toHaveURL('http://127.0.0.1:3100/');
+    await expect(page.getByRole('link', { name: 'Log in' })).toBeVisible();
+
+    // Now test silent refresh on /dashboard when token cookie is absent but auth_session=1 exists
+    await page.context().clearCookies();
+    await page.context().addCookies([
+      {
+        name: 'auth_session',
+        value: '1',
+        domain: '127.0.0.1',
+        path: '/',
+      },
+    ]);
+
+    await page.unroute('**/auth/refresh');
+    await page.unroute('**/auth/me');
+    const freshToken = makeAccessJwt('user', 'user-1');
+    await page.route('**/auth/refresh', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ token: freshToken }),
+      }),
+    );
+    await page.route('**/auth/me', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'user-1',
+          name: 'Alice Bidder',
+          email: 'alice@example.com',
+          role: 'user',
+          avatarUrl: null,
+        }),
+      }),
+    );
+    await page.route('**/notifications/unread-count', (r) =>
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ count: 0 }) }),
+    );
+    await page.route('**/users/me/dashboard', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ activeListings: 0, soldListings: 0, activeBids: 0, wonAuctions: 0 }),
+      }),
+    );
+    await page.route('**/bids/me**', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 5, totalPages: 0 }),
+      }),
+    );
+    await page.route('**/auctions/mine**', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: [], total: 0, page: 1, limit: 4, totalPages: 0 }),
+      }),
+    );
+
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/dashboard/);
+    await expect(page.getByText(/Welcome back, Alice!/i)).toBeVisible();
+  });
+
   test('renders home auctions with shared CountdownTimer and executes Navbar search', async ({
     page,
   }) => {

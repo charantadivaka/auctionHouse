@@ -1,6 +1,7 @@
 import axios from 'axios';
 import Cookies from 'js-cookie';
 import { socketManager } from './socket';
+import { isProtectedPath } from './auth-routes';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -97,8 +98,15 @@ api.interceptors.response.use(
       } catch (refreshError) {
         processQueue(refreshError, null);
         Cookies.remove('token');
-        Cookies.remove('refreshToken');
-        if (typeof window !== 'undefined') window.location.href = '/login';
+        Cookies.remove('auth_session');
+        delete api.defaults.headers.common['Authorization'];
+        try {
+          localStorage.removeItem('auth_session');
+        } catch {}
+        if (typeof window !== 'undefined' && isProtectedPath(window.location.pathname)) {
+          const redirectTarget = `${window.location.pathname}${window.location.search}`;
+          window.location.href = `/login?redirect=${encodeURIComponent(redirectTarget)}`;
+        }
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
