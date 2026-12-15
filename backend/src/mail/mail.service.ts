@@ -6,12 +6,14 @@ import * as nodemailer from 'nodemailer';
 export class MailService {
   private readonly logger = new Logger(MailService.name);
   private transporter: nodemailer.Transporter | null = null;
+  private readonly isProduction: boolean;
 
   constructor(private configService: ConfigService) {
-    const host = this.configService.get<string>('SMTP_HOST');
-    const port = this.configService.get<number>('SMTP_PORT', 587);
-    const user = this.configService.get<string>('SMTP_USER');
-    const pass = this.configService.get<string>('SMTP_PASS');
+    this.isProduction = this.configService.get<string>('NODE_ENV') === 'production';
+    const host = this.configService.get<string>('SMTP_HOST')?.trim();
+    const port = Number(this.configService.get('SMTP_PORT', 587)) || 587;
+    const user = this.configService.get<string>('SMTP_USER')?.trim();
+    const pass = this.configService.get<string>('SMTP_PASS')?.trim();
 
     if (host && user && pass) {
       this.transporter = nodemailer.createTransport({
@@ -21,6 +23,11 @@ export class MailService {
         auth: { user, pass },
       });
       this.logger.log('SMTP transporter configured successfully');
+    } else if (this.isProduction) {
+      this.logger.error(
+        'SMTP credentials are not configured in production (SMTP_HOST, SMTP_USER, SMTP_PASS). ' +
+          'Email delivery is disabled and auth emails will fail.',
+      );
     } else {
       this.logger.warn(
         'SMTP credentials not set — emails will be logged to the console. ' +
@@ -37,6 +44,15 @@ export class MailService {
       this.configService.get<string>('SMTP_FROM') || 'AuctionHouse <noreply@auctionhouse.dev>';
 
     if (!this.transporter) {
+      if (this.isProduction) {
+        this.logger.error(
+          `Blocked email send to ${options.to} (${options.subject}): SMTP is not configured in production.`,
+        );
+        throw new ServiceUnavailableException(
+          'Email delivery is not configured. Please try again later.',
+        );
+      }
+
       // Dev fallback — pretty-print to console instead of sending
       this.logger.log(
         `\n📧  [EMAIL FALLBACK]\n` +

@@ -33,7 +33,7 @@ const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService) { }
 
   private setRefreshCookie(res: Response, refreshToken: string) {
     res.cookie('refreshToken', refreshToken, {
@@ -205,7 +205,7 @@ export class AuthController {
   })
   @Get('google')
   @UseGuards(AuthGuard('google'))
-  async googleAuth(@Req() _req) {}
+  async googleAuth(@Req() _req) { }
 
   @ApiOperation({
     summary: 'Google OAuth callback',
@@ -216,7 +216,32 @@ export class AuthController {
   async googleAuthRedirect(@Req() req: Request, @Res() res: Response) {
     const { token, refreshToken } = await this.authService.googleLogin(req);
 
-    // Short-lived access token cookie for OAuth callback hydration + HttpOnly refresh cookie
+    // ⚠️  KNOWN RISK — non-HttpOnly access token cookie
+    //
+    // Why httpOnly: false here?
+    //   After Google redirects back to this callback, the browser lands on the
+    //   backend URL (/auth/google/callback). We need to hand the access token to
+    //   the Next.js frontend so AuthContext can hydrate the session. The only
+    //   practical cross-origin mechanism available at redirect time is a readable
+    //   cookie that the frontend's /auth/callback page can read with js-cookie
+    //   and then immediately move into an in-memory / Authorization-header flow.
+    //
+    // What is the risk?
+    //   Any JavaScript running on the frontend origin can read this cookie via
+    //   document.cookie for up to 15 minutes. If an XSS vulnerability existed,
+    //   an attacker could steal the token during that window.
+    //
+    // Mitigations already in place:
+    //   1. The cookie is short-lived (15 minutes, matching the JWT expiry).
+    //   2. A Content-Security-Policy is enforced on the frontend
+    //      (next.config.js headers) to block unauthorised script execution,
+    //      which is the prerequisite for any XSS-based token theft.
+    //   3. The refresh token is always HttpOnly and is never readable by JS.
+    //
+    // Future improvement:
+    //   Replace this cookie with a one-time code exchanged server-side, or
+    //   use a nonce-based CSP so 'unsafe-inline' scripts are disallowed,
+    //   further reducing the XSS attack surface.
     res.cookie('token', token, {
       httpOnly: false,
       secure: process.env.NODE_ENV === 'production',
