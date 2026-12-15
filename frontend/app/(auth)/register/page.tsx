@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Link from 'next/link';
 import { Eye, EyeOff, Mail, Lock, User, AlertCircle, Gavel, CheckCircle, Send, RefreshCw } from 'lucide-react';
 
@@ -44,8 +44,7 @@ export default function Register() {
       setResendMessage(res.data?.message || 'Verification email sent. Please check your inbox.');
       setResendCooldown(60);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setResendError(Array.isArray(msg) ? msg[0] : msg || 'Failed to resend verification email.');
+      setResendError(getApiErrorMessage(err, 'Failed to resend verification email.'));
     } finally {
       setResending(false);
     }
@@ -65,11 +64,7 @@ export default function Register() {
       setRegisteredEmail(email);
       setRegistered(true);
     } catch (err: any) {
-      if (Array.isArray(err.response?.data?.message)) {
-        setError(err.response.data.message[0]);
-      } else {
-        setError(err.response?.data?.message || 'Failed to register');
-      }
+      setError(getApiErrorMessage(err, 'Failed to register'));
     } finally {
       setLoading(false);
     }

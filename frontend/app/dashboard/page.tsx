@@ -156,7 +156,7 @@ export default function Dashboard() {
               </h2>
               <div className="flex items-center gap-3 mb-4 min-w-0">
                 <img
-                  src={user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=6366f1&color=fff`}
+                  src={(user.avatarUrl && getImageUrl(user.avatarUrl)) || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=6366f1&color=fff`}
                   className="w-12 h-12 rounded-xl object-cover flex-shrink-0"
                   alt={user.name}
                 />

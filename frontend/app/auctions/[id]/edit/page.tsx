@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import { getImageUrl } from '@/lib/media';
 import Navbar from '@/components/Navbar';
 import { AlertCircle, Save, Plus, X, Image as ImageIcon, RefreshCw } from 'lucide-react';
@@ -84,8 +84,7 @@ export default function EditAuction() {
       });
       setImageUrls(auction.images?.length > 0 ? auction.images : []);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setLoadError(Array.isArray(msg) ? msg[0] : msg || 'Failed to load auction');
+      setLoadError(getApiErrorMessage(err, 'Failed to load auction'));
     } finally {
       setLoading(false);
     }
@@ -118,8 +117,7 @@ export default function EditAuction() {
       });
       setImageUrls(prev => [...prev, res.data.url]);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to upload image');
+      setError(getApiErrorMessage(err, 'Failed to upload image'));
     } finally {
       setUploadingImage(false);
       // clear the input
@@ -157,8 +155,7 @@ export default function EditAuction() {
       await api.patch(`/auctions/${id}`, payload);
       router.push(`/auctions/${id}`);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to update auction');
+      setError(getApiErrorMessage(err, 'Failed to update auction'));
     } finally {
       setSaving(false);
     }

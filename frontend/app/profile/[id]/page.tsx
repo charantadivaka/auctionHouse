@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'next/navigation';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { useAuth } from '@/context/AuthContext';
 import Link from 'next/link';
@@ -50,8 +50,7 @@ function EditProfileModal({ profile, onClose, onSaved }: { profile: any; onClose
       await onSaved(res.data);
       onClose();
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to update profile');
+      setError(getApiErrorMessage(err, 'Failed to update profile'));
     } finally {
       setLoading(false);
     }
@@ -221,7 +220,7 @@ export default function Profile() {
         setProfile((p: any) => ({ ...p, followersCount: p.followersCount + 1 }));
       }
     } catch (e: any) {
-      toast.error(e.response?.data?.message || 'Failed to update follow status');
+      toast.error(getApiErrorMessage(e, 'Failed to update follow status'));
     } finally {
       setFollowLoading(false);
     }

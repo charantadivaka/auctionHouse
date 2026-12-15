@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { Image as ImageIcon, DollarSign, Clock, Timer, AlertCircle, Plus, X, Video } from 'lucide-react';
 
@@ -71,7 +71,7 @@ export default function CreateAuction() {
       });
       setImageUrls(prev => [...prev, res.data.url]);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to upload image');
+      setError(getApiErrorMessage(err, 'Failed to upload image'));
     } finally {
       setUploadingImage(false);
       // clear the input
@@ -108,8 +108,7 @@ export default function CreateAuction() {
       const res = await api.post('/auctions', payload);
       router.push(`/auctions/${res.data.id}`);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to create auction');
+      setError(getApiErrorMessage(err, 'Failed to create auction'));
     } finally {
       setLoading(false);
     }

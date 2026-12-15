@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Link from 'next/link';
 import { CheckCircle, XCircle, Loader, Gavel, RefreshCw } from 'lucide-react';
 
@@ -71,8 +71,7 @@ function VerifyEmailContent() {
       .catch((err) => {
         if (!isMountedRef.current) return;
         setStatus('error');
-        const msg = err.response?.data?.message;
-        setMessage(Array.isArray(msg) ? msg[0] : msg || 'Verification failed. The link may have expired.');
+        setMessage(getApiErrorMessage(err, 'Verification failed. The link may have expired.'));
       });
   }, [searchParams, router]);
 
@@ -87,8 +86,7 @@ function VerifyEmailContent() {
       setResendFeedback(res.data?.message || 'Verification email sent. Please check your inbox.');
       setResendCooldown(60);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setResendError(Array.isArray(msg) ? msg[0] : msg || 'Failed to resend verification email.');
+      setResendError(getApiErrorMessage(err, 'Failed to resend verification email.'));
     } finally {
       setResending(false);
     }

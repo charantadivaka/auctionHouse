@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle, Search, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
@@ -12,6 +12,7 @@ import toast from 'react-hot-toast';
 import type { AdminStats, Auction, UserProfile } from '@/lib/types';
 
 type Tab = 'stats' | 'users' | 'auctions';
+type AuctionStatusFilter = 'active' | 'pending' | 'all';
 
 const StatCard = ({ icon: Icon, label, value, color }: any) => (
   <div className="card p-6 flex items-center gap-4 hover:shadow-lg hover:-translate-y-0.5 transition-all">
@@ -35,6 +36,7 @@ export default function AdminDashboard() {
   const [usersTotal, setUsersTotal] = useState(0);
   const [usersTotalPages, setUsersTotalPages] = useState(1);
   const [auctions, setAuctions] = useState<Auction[]>([]);
+  const [auctionStatusFilter, setAuctionStatusFilter] = useState<AuctionStatusFilter>('active');
   const [auctionsPage, setAuctionsPage] = useState(1);
   const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [auctionsTotalPages, setAuctionsTotalPages] = useState(1);
@@ -60,10 +62,11 @@ export default function AdminDashboard() {
     if (!user || user.role !== 'admin') return;
     try {
       const searchParam = debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : '';
+      const statusParam = auctionStatusFilter === 'all' ? '' : `status=${auctionStatusFilter}&`;
       const [statsRes, usersRes, auctionsRes] = await Promise.all([
         api.get('/admin/stats'),
         api.get(`/admin/users?page=${usersPage}&limit=20${searchParam}`),
-        api.get(`/auctions?status=active&page=${auctionsPage}&limit=10`),
+        api.get(`/auctions?${statusParam}page=${auctionsPage}&limit=10`),
       ]);
       setStats(statsRes.data);
       setUsers(usersRes.data.data || []);
@@ -74,11 +77,11 @@ export default function AdminDashboard() {
       setAuctionsTotalPages(auctionsRes.data.totalPages || 1);
     } catch (err: any) {
       console.error('Failed to load admin data', err);
-      toast.error(err.response?.data?.message || 'Failed to load admin dashboard data');
+      toast.error(getApiErrorMessage(err, 'Failed to load admin dashboard data'));
     } finally {
       setLoading(false);
     }
-  }, [user, usersPage, auctionsPage, debouncedSearch]);
+  }, [user, usersPage, auctionsPage, auctionStatusFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchAdminData();
@@ -90,7 +93,7 @@ export default function AdminDashboard() {
       setUsers(prev => prev.map(u => u.id === userId ? { ...u, isActive: res.data.isActive } : u));
       toast.success(res.data.isActive ? 'User unbanned' : 'User banned');
     } catch (e: any) {
-      toast.error(e.response?.data?.message || 'Failed to toggle user status');
+      toast.error(getApiErrorMessage(e, 'Failed to toggle user status'));
     }
   };
 
@@ -105,7 +108,7 @@ export default function AdminDashboard() {
         await fetchAdminData();
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to cancel auction');
+      toast.error(getApiErrorMessage(err, 'Failed to cancel auction'));
     }
   };
 
@@ -253,8 +256,40 @@ export default function AdminDashboard() {
         {/* Auctions tab */}
         {tab === 'auctions' && (
           <div className="card overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100">
-              <h2 className="font-bold text-gray-900">Active Auctions ({auctionsTotal})</h2>
+            <div className="px-6 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-bold text-gray-900">
+                {auctionStatusFilter === 'active'
+                  ? 'Active Auctions'
+                  : auctionStatusFilter === 'pending'
+                    ? 'Scheduled Auctions'
+                    : 'All Auctions'}{' '}
+                ({auctionsTotal})
+              </h2>
+              <div className="flex gap-1 bg-gray-100 rounded-lg p-1" role="group" aria-label="Filter auctions by status">
+                {(
+                  [
+                    { id: 'active', label: 'Active' },
+                    { id: 'pending', label: 'Scheduled (Pending)' },
+                    { id: 'all', label: 'All' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setAuctionStatusFilter(opt.id);
+                      setAuctionsPage(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                      auctionStatusFilter === opt.id
+                        ? 'bg-white text-indigo-600 shadow-sm'
+                        : 'text-gray-600 hover:text-gray-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-100">
@@ -276,22 +311,44 @@ export default function AdminDashboard() {
                       <td className="px-6 py-4 text-sm text-gray-600">{a.creator?.name}</td>
                       <td className="px-6 py-4 text-sm font-bold text-gray-900">${Number(a.currentPrice).toFixed(2)}</td>
                       <td className="px-6 py-4">
-                        <span className={`badge ${a.status === 'active' ? 'badge-success' : 'badge-gray'}`}>{a.status}</span>
+                        <span
+                          className={`badge ${
+                            a.status === 'active'
+                              ? 'badge-success'
+                              : a.status === 'pending'
+                                ? 'badge-warning'
+                                : a.status === 'sold'
+                                  ? 'badge-primary'
+                                  : 'badge-danger'
+                          }`}
+                        >
+                          {a.status}
+                        </span>
                       </td>
                       <td className="px-6 py-4">
-                        <button
-                          onClick={() => cancelAuction(a.id)}
-                          className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
-                        >
-                          <XCircle className="w-3.5 h-3.5" /> Cancel
-                        </button>
+                        {(a.status === 'active' || a.status === 'pending') ? (
+                          <button
+                            onClick={() => cancelAuction(a.id)}
+                            className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <XCircle className="w-3.5 h-3.5" /> Cancel
+                          </button>
+                        ) : (
+                          <span className="text-xs text-gray-400">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
               {auctions.length === 0 && (
-                <div className="py-12 text-center text-sm text-gray-400">No active auctions.</div>
+                <div className="py-12 text-center text-sm text-gray-400">
+                  {auctionStatusFilter === 'pending'
+                    ? 'No pending auctions.'
+                    : auctionStatusFilter === 'active'
+                      ? 'No active auctions.'
+                      : 'No auctions found.'}
+                </div>
               )}
             </div>
             {auctionsTotalPages > 1 && (

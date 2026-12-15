@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import { Lock, Eye, EyeOff, CheckCircle, AlertCircle, ArrowLeft } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 
@@ -43,7 +43,7 @@ function ResetPasswordContent() {
       setSuccess(true);
       redirectTimerRef.current = setTimeout(() => router.push('/login'), 3000);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Reset failed. The link may have expired.');
+      setError(getApiErrorMessage(err, 'Reset failed. The link may have expired.'));
     } finally {
       setLoading(false);
     }

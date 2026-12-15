@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, Suspense } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, Gavel, ShieldCheck, ArrowLeft, RefreshCw } from 'lucide-react';
@@ -48,10 +48,9 @@ function CredentialsStep({
       const res = await api.post('/auth/login', { email, password });
       onSuccess(email, res.data?.challengeToken || '', rememberMe);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      const text = Array.isArray(msg) ? msg[0] : msg || 'Failed to login. Please check your credentials.';
+      const text = getApiErrorMessage(err, 'Failed to login. Please check your credentials.');
       setError(text);
-      if (typeof text === 'string' && text.toLowerCase().includes('verify your email')) {
+      if (text.toLowerCase().includes('verify your email')) {
         setNeedsVerification(true);
       }
     } finally {
@@ -68,8 +67,7 @@ function CredentialsStep({
       setVerifyMessage(res.data?.message || 'Verification link sent. Please check your inbox.');
       setVerifyCooldown(60);
     } catch (err: any) {
-      const msg = err.response?.data?.message;
-      setError(Array.isArray(msg) ? msg[0] : msg || 'Failed to resend verification email.');
+      setError(getApiErrorMessage(err, 'Failed to resend verification email.'));
     } finally {
       setResendingVerify(false);
     }
@@ -301,7 +299,7 @@ function OtpStep({
       login(res.data.token, res.data.user, rememberMe);
       router.push(redirectTo);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Invalid code. Please try again.');
+      setError(getApiErrorMessage(err, 'Invalid code. Please try again.'));
       setDigits(Array(OTP_LENGTH).fill(''));
       inputRefs.current[0]?.focus();
     } finally {
@@ -316,7 +314,7 @@ function OtpStep({
       await api.post('/auth/resend-otp', { email, challengeToken });
       setCountdown(RESEND_SECONDS);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to resend code');
+      setError(getApiErrorMessage(err, 'Failed to resend code'));
     } finally {
       setResending(false);
     }

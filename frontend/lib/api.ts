@@ -116,3 +116,15 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+export const getApiErrorMessage = (err: unknown, fallback: string): string => {
+  const msg = (err as any)?.response?.data?.message;
+  if (Array.isArray(msg)) {
+    const first = msg.find((item) => typeof item === 'string' && item.trim().length > 0);
+    return first || fallback;
+  }
+  if (typeof msg === 'string' && msg.trim().length > 0) {
+    return msg;
+  }
+  return fallback;
+};

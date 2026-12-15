@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import { socketManager } from '@/lib/socket';
 import Navbar from '@/components/Navbar';
 import CountdownTimer from '@/components/CountdownTimer';
@@ -164,7 +164,7 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
           return (
             <div key={msg.id || `msg-${idx}`} className={`flex gap-2 ${isOwn ? 'flex-row-reverse' : ''}`}>
               <img
-                src={msg.sender?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(msg.sender?.name || 'U')}&size=32&background=6366f1&color=fff`}
+                src={(msg.sender?.avatarUrl && getImageUrl(msg.sender.avatarUrl)) || `https://ui-avatars.com/api/?name=${encodeURIComponent(msg.sender?.name || 'U')}&size=32&background=6366f1&color=fff`}
                 className="w-6 h-6 rounded-full object-cover flex-shrink-0 mt-0.5"
                 alt={msg.sender?.name || 'User'}
               />
@@ -460,7 +460,7 @@ export default function AuctionDetails() {
         setBidAmount('');
         clearPendingBid();
       } catch (err: any) {
-        clearPendingBid(err.response?.data?.message || 'Failed to place bid');
+        clearPendingBid(getApiErrorMessage(err, 'Failed to place bid'));
       }
     }
   };
@@ -501,10 +501,14 @@ export default function AuctionDetails() {
     setEndingAuction(true);
     try {
       const res = await api.post(`/auctions/${id}/end`);
-      setAuction(res.data);
+      if (res.data?.id) {
+        setAuction(res.data);
+      } else {
+        await syncAuctionAndBids();
+      }
       toast.success('Auction ended successfully.');
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to end auction');
+      toast.error(getApiErrorMessage(err, 'Failed to end auction'));
     } finally {
       setEndingAuction(false);
     }
@@ -517,7 +521,7 @@ export default function AuctionDetails() {
       toast.success('Auction deleted.');
       router.push('/dashboard');
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to delete auction');
+      toast.error(getApiErrorMessage(err, 'Failed to delete auction'));
       setDeletingAuction(false);
       setShowDeleteConfirm(false);
     }
@@ -527,10 +531,12 @@ export default function AuctionDetails() {
     setPaymentLoading(true);
     try {
       const res = await api.post(`/auctions/${id}/pay`);
-      setAuction(res.data);
+      if (res.data?.id) {
+        setAuction(res.data);
+      }
       toast.success('Payment confirmed!');
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to confirm payment');
+      toast.error(getApiErrorMessage(err, 'Failed to confirm payment'));
     } finally {
       setPaymentLoading(false);
     }
@@ -551,7 +557,7 @@ export default function AuctionDetails() {
       setRatingSubmitted(true);
       toast.success('Review submitted!');
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to submit rating');
+      toast.error(getApiErrorMessage(err, 'Failed to submit rating'));
     } finally {
       setSubmittingRating(false);
     }
@@ -794,7 +800,7 @@ export default function AuctionDetails() {
                   <div className="flex items-center gap-2 col-span-2">
                     <span className="text-gray-400 text-xs">Seller:</span>
                     <Link href={`/profile/${auction.creator.id}`} className="flex items-center gap-1.5 text-indigo-600 hover:underline">
-                      <img src={auction.creator.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(auction.creator.name)}&size=20&background=6366f1&color=fff`} className="w-5 h-5 rounded-full object-cover" alt="" />
+                      <img src={(auction.creator.avatarUrl && getImageUrl(auction.creator.avatarUrl)) || `https://ui-avatars.com/api/?name=${encodeURIComponent(auction.creator.name)}&size=20&background=6366f1&color=fff`} className="w-5 h-5 rounded-full object-cover" alt="" />
                       <span className="text-sm font-medium">{auction.creator.name}</span>
                     </Link>
                     {Number(auction.creator.sellerRating ?? 0) > 0 && (
@@ -821,7 +827,7 @@ export default function AuctionDetails() {
                     {bids.map((bid, i) => (
                       <li key={bid.id} className={`px-6 py-3 flex items-center justify-between ${i === 0 ? 'bg-green-50' : ''}`}>
                         <div className="flex items-center gap-2">
-                          <img src={bid.bidder?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(bid.bidder?.name || 'U')}&size=28&background=6366f1&color=fff`} className="w-7 h-7 rounded-full" alt="" />
+                          <img src={(bid.bidder?.avatarUrl && getImageUrl(bid.bidder.avatarUrl)) || `https://ui-avatars.com/api/?name=${encodeURIComponent(bid.bidder?.name || 'U')}&size=28&background=6366f1&color=fff`} className="w-7 h-7 rounded-full" alt="" />
                           <span className="text-sm text-gray-700 font-medium">{bid.bidder?.name || 'Anonymous'}</span>
                           {i === 0 && <span className="badge badge-success text-[9px]">Leading</span>}
                         </div>
