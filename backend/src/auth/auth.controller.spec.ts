@@ -98,6 +98,16 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
     expect(authService.logout).toHaveBeenCalledWith('u-1');
   });
 
+  it('logout() passes cookie refreshToken when request carries session cookie', async () => {
+    authService.logout.mockResolvedValue({ message: 'Logged out successfully' });
+    const res: any = { clearCookie: jest.fn() };
+    const req: any = { headers: { cookie: 'refreshToken=tok-session-1' } };
+
+    await controller.logout({ id: 'u-1' } as any, res, req);
+
+    expect(authService.logout).toHaveBeenCalledWith('u-1', 'tok-session-1');
+  });
+
   it('googleAuthRedirect() redirects with one-time code without setting non-HttpOnly token cookie', async () => {
     authService.createGoogleOAuthCode.mockResolvedValue('oauth-code-123');
     const req: any = { user: { email: 'a@b.com' } };

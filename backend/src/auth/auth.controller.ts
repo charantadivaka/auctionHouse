@@ -175,9 +175,16 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('logout')
-  async logout(@CurrentUser() user: User, @Res({ passthrough: true }) res: Response) {
+  async logout(
+    @CurrentUser() user: User,
+    @Res({ passthrough: true }) res: Response,
+    @Req() req?: Request,
+  ) {
+    const refreshToken = req ? getCookieFromRequest(req, 'refreshToken') : undefined;
     this.clearRefreshCookie(res);
-    return this.authService.logout(user.id);
+    return refreshToken
+      ? this.authService.logout(user.id, refreshToken)
+      : this.authService.logout(user.id);
   }
 
   /** GET /auth/me — returns current authenticated user */

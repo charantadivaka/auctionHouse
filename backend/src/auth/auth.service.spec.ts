@@ -3,11 +3,12 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { DataSource } from 'typeorm';
+import { DataSource, IsNull } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { AuthService } from './auth.service';
 import { User } from '../users/user.entity';
+import { RefreshToken } from './refresh-token.entity';
 import { MailService } from '../mail/mail.service';
 
 // ─── Mock helpers ─────────────────────────────────────────────────────────────
@@ -91,15 +92,31 @@ const mockQueryRunner = () => ({
   release: jest.fn().mockResolvedValue(undefined),
   manager: {
     findOne: jest.fn(),
-    update: jest.fn().mockResolvedValue(undefined),
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+    create: jest.fn((_entity, x) => x),
+    save: jest.fn((_entity, x) => Promise.resolve(x)),
   },
 });
+
+const makeRefreshTokenRecord = (overrides: Partial<RefreshToken> = {}): RefreshToken =>
+  ({
+    id: 'jti-1',
+    userId: 'user-1',
+    familyId: 'family-1',
+    tokenHash: 'hash',
+    expiresAt: new Date(Date.now() + 86_400_000),
+    revokedAt: null,
+    replacedByTokenId: null,
+    createdAt: new Date(),
+    ...overrides,
+  }) as any;
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 describe('AuthService', () => {
   let service: AuthService;
   let repo: ReturnType<typeof mockRepo>;
+  let refreshTokensRepo: ReturnType<typeof mockRepo>;
   let mailService: ReturnType<typeof mockMailService>;
   let redisClient: ReturnType<typeof mockRedisClient>;
   let jwtService: ReturnType<typeof mockJwtService>;
@@ -111,6 +128,7 @@ describe('AuthService', () => {
       providers: [
         AuthService,
         { provide: getRepositoryToken(User), useFactory: mockRepo },
+        { provide: getRepositoryToken(RefreshToken), useFactory: mockRepo },
         { provide: JwtService, useFactory: mockJwtService },
         { provide: ConfigService, useFactory: mockConfigService },
         { provide: MailService, useFactory: mockMailService },
@@ -124,6 +142,7 @@ describe('AuthService', () => {
 
     service = module.get<AuthService>(AuthService);
     repo = module.get(getRepositoryToken(User));
+    refreshTokensRepo = module.get(getRepositoryToken(RefreshToken));
     mailService = module.get(MailService);
     redisClient = module.get('REDIS_CLIENT');
     jwtService = module.get(JwtService);
@@ -436,10 +455,15 @@ describe('AuthService', () => {
       const tokenB = prefix + '.sigB';
       const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
-      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
-      queryRunner.manager.findOne.mockResolvedValue(
-        makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: true }),
-      );
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-1',
+        familyId: 'family-1',
+      });
+      queryRunner.manager.findOne
+        .mockResolvedValueOnce(makeRefreshTokenRecord({ tokenHash: bcrypt.hashSync(shaA, 10) }))
+        .mockResolvedValueOnce(makeUser({ isActive: true, isEmailVerified: true }));
 
       await expect(service.refreshTokens(tokenB)).rejects.toThrow(UnauthorizedException);
       expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
@@ -450,38 +474,95 @@ describe('AuthService', () => {
       const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
       const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
-      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
-      queryRunner.manager.findOne.mockResolvedValue(
-        makeUser({ refreshToken: bcrypt.hashSync(shaA, 10), isActive: false }),
-      );
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-1',
+        familyId: 'family-1',
+      });
+      queryRunner.manager.findOne
+        .mockResolvedValueOnce(makeRefreshTokenRecord({ tokenHash: bcrypt.hashSync(shaA, 10) }))
+        .mockResolvedValueOnce(makeUser({ isActive: false, isEmailVerified: true }));
 
       await expect(service.refreshTokens(tokenA)).rejects.toThrow(UnauthorizedException);
       expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
       expect(queryRunner.release).toHaveBeenCalled();
     });
 
-    it('should acquire pessimistic_write lock and rotate refresh token on success', async () => {
+    it('should revoke entire token family when reuse of a rotated refresh token is detected', async () => {
       const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
       const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
 
-      jwtService.verify.mockReturnValue({ sub: 'user-1', type: 'refresh' });
-      queryRunner.manager.findOne.mockResolvedValue(
-        makeUser({
-          refreshToken: bcrypt.hashSync(shaA, 10),
-          isActive: true,
-          isEmailVerified: true,
-        }),
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-1',
+        familyId: 'family-compromised',
+      });
+      queryRunner.manager.findOne
+        .mockResolvedValueOnce(
+          makeRefreshTokenRecord({
+            id: 'jti-1',
+            familyId: 'family-compromised',
+            tokenHash: bcrypt.hashSync(shaA, 10),
+            revokedAt: new Date(Date.now() - 5000),
+            replacedByTokenId: 'jti-2',
+          }),
+        )
+        .mockResolvedValueOnce(makeUser({ isActive: true, isEmailVerified: true }));
+
+      await expect(service.refreshTokens(tokenA)).rejects.toThrow('Refresh token reuse detected');
+      expect(queryRunner.rollbackTransaction).toHaveBeenCalled();
+      expect(refreshTokensRepo.update).toHaveBeenCalledWith(
+        { familyId: 'family-compromised', revokedAt: IsNull() },
+        { revokedAt: expect.any(Date) },
       );
+      expect(queryRunner.release).toHaveBeenCalled();
+    });
+
+    it('should acquire pessimistic_write lock and rotate RefreshToken row in the same family on success', async () => {
+      const tokenA = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 'a'.repeat(50) + '.sigA';
+      const shaA = crypto.createHash('sha256').update(tokenA).digest('hex');
+
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-1',
+        familyId: 'family-1',
+      });
+      queryRunner.manager.findOne
+        .mockResolvedValueOnce(
+          makeRefreshTokenRecord({
+            id: 'jti-1',
+            familyId: 'family-1',
+            tokenHash: bcrypt.hashSync(shaA, 10),
+          }),
+        )
+        .mockResolvedValueOnce(makeUser({ isActive: true, isEmailVerified: true }));
 
       const res = await service.refreshTokens(tokenA);
       expect(queryRunner.manager.findOne).toHaveBeenCalledWith(
-        User,
-        expect.objectContaining({ lock: { mode: 'pessimistic_write' } }),
+        RefreshToken,
+        expect.objectContaining({
+          where: { id: 'jti-1' },
+          lock: { mode: 'pessimistic_write' },
+        }),
       );
       expect(queryRunner.manager.update).toHaveBeenCalledWith(
-        User,
-        { id: 'user-1' },
-        expect.objectContaining({ refreshToken: expect.any(String) }),
+        RefreshToken,
+        { id: 'jti-1' },
+        expect.objectContaining({
+          revokedAt: expect.any(Date),
+          replacedByTokenId: expect.any(String),
+        }),
+      );
+      expect(queryRunner.manager.save).toHaveBeenCalledWith(
+        RefreshToken,
+        expect.objectContaining({
+          userId: 'user-1',
+          familyId: 'family-1',
+          tokenHash: expect.any(String),
+        }),
       );
       expect(queryRunner.commitTransaction).toHaveBeenCalled();
       expect(queryRunner.release).toHaveBeenCalled();
@@ -490,9 +571,30 @@ describe('AuthService', () => {
   });
 
   describe('logout() & resendVerificationEmail()', () => {
-    it('should clear refreshToken on logout()', async () => {
+    it('should revoke all user RefreshTokens on global logout()', async () => {
       const res = await service.logout('user-1');
+      expect(refreshTokensRepo.update).toHaveBeenCalledWith(
+        { userId: 'user-1', revokedAt: IsNull() },
+        { revokedAt: expect.any(Date) },
+      );
       expect(repo.update).toHaveBeenCalledWith({ id: 'user-1' }, { refreshToken: null });
+      expect(res.message).toContain('Logged out');
+    });
+
+    it('should revoke only the matching session family when refreshToken is provided to logout()', async () => {
+      jwtService.verify.mockReturnValueOnce({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-tab1',
+        familyId: 'family-tab1',
+      });
+
+      const res = await service.logout('user-1', 'tab1-refresh-token');
+      expect(refreshTokensRepo.update).toHaveBeenCalledWith(
+        { userId: 'user-1', familyId: 'family-tab1', revokedAt: IsNull() },
+        { revokedAt: expect.any(Date) },
+      );
+      expect(repo.update).not.toHaveBeenCalled();
       expect(res.message).toContain('Logged out');
     });
 

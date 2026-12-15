@@ -5,10 +5,11 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, ILike } from 'typeorm';
+import { Repository, DataSource, ILike, IsNull } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { User, UserRole } from '../users/user.entity';
+import { RefreshToken } from '../auth/refresh-token.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
@@ -107,6 +108,11 @@ export class AdminService {
     user.isActive = !user.isActive;
     if (!user.isActive) {
       user.refreshToken = null;
+      if (typeof this.dataSource?.getRepository === 'function') {
+        await this.dataSource
+          .getRepository(RefreshToken)
+          .update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+      }
     }
     await this.usersRepository.save(user);
 

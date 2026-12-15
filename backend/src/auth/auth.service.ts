@@ -7,22 +7,27 @@ import {
   Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { Redis } from 'ioredis';
 import { User } from '../users/user.entity';
+import { RefreshToken } from './refresh-token.entity';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { MailService } from '../mail/mail.service';
+
+const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
   constructor(
     @InjectRepository(User)
     private usersRepository: Repository<User>,
+    @InjectRepository(RefreshToken)
+    private refreshTokensRepository: Repository<RefreshToken>,
     private jwtService: JwtService,
     private configService: ConfigService,
     private mailService: MailService,
@@ -86,14 +91,36 @@ export class AuthService {
     );
   }
 
-  private generateRefreshToken(user: User): string {
+  private generateRefreshToken(user: User, jti: string, familyId: string): string {
     return this.jwtService.sign(
-      { sub: user.id, type: 'refresh', jti: crypto.randomUUID() },
+      { sub: user.id, type: 'refresh', jti, familyId },
       {
         secret: this.getRefreshSecret(),
         expiresIn: '30d',
       },
     );
+  }
+
+  private async issueSessionTokens(user: User): Promise<{ token: string; refreshToken: string }> {
+    const jti = crypto.randomUUID();
+    const familyId = crypto.randomUUID();
+    const token = this.generateAccessToken(user);
+    const refreshToken = this.generateRefreshToken(user, jti, familyId);
+    const tokenHash = await bcrypt.hash(this.hashToken(refreshToken), 10);
+    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+
+    const session = this.refreshTokensRepository.create({
+      id: jti,
+      userId: user.id,
+      familyId,
+      tokenHash,
+      expiresAt,
+      revokedAt: null,
+      replacedByTokenId: null,
+    });
+    await this.refreshTokensRepository.save(session);
+
+    return { token, refreshToken };
   }
 
   private sanitizeUser(user: User) {
@@ -242,8 +269,34 @@ export class AuthService {
     };
   }
 
-  async logout(userId: string) {
-    await this.usersRepository.update({ id: userId }, { refreshToken: null });
+  async logout(userId: string, refreshToken?: string) {
+    let familyRevoked = false;
+    if (refreshToken) {
+      try {
+        const payload: any = this.jwtService.verify(refreshToken, {
+          secret: this.getRefreshSecret(),
+          ignoreExpiration: true,
+        });
+        if (payload?.type === 'refresh' && payload?.sub === userId && payload?.familyId) {
+          await this.refreshTokensRepository.update(
+            { userId, familyId: payload.familyId, revokedAt: IsNull() },
+            { revokedAt: new Date() },
+          );
+          familyRevoked = true;
+        }
+      } catch {
+        // Invalid cookie signature; fall back to revoking all user sessions below
+      }
+    }
+
+    if (!familyRevoked) {
+      await this.refreshTokensRepository.update(
+        { userId, revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+      await this.usersRepository.update({ id: userId }, { refreshToken: null });
+    }
+
     return { message: 'Logged out successfully' };
   }
 
@@ -342,13 +395,10 @@ export class AuthService {
       throw new UnauthorizedException('Please verify your email address before logging in');
     }
 
-    const accessToken = this.generateAccessToken(user);
-    const refreshToken = this.generateRefreshToken(user);
-    user.refreshToken = await bcrypt.hash(this.hashToken(refreshToken), 10);
-    await this.usersRepository.save(user);
+    const { token, refreshToken } = await this.issueSessionTokens(user);
 
     return {
-      token: accessToken,
+      token,
       refreshToken,
       user: this.sanitizeUser(user),
     };
@@ -441,14 +491,10 @@ export class AuthService {
 
   async googleLogin(req: any) {
     const user = await this.resolveGoogleUser(req);
-
-    const accessToken = this.generateAccessToken(user);
-    const refreshToken = this.generateRefreshToken(user);
-    const hashedRefresh = await bcrypt.hash(this.hashToken(refreshToken), 10);
-    await this.usersRepository.update({ id: user.id }, { refreshToken: hashedRefresh });
+    const { token, refreshToken } = await this.issueSessionTokens(user);
 
     return {
-      token: accessToken,
+      token,
       refreshToken,
       user: this.sanitizeUser(user),
     };
@@ -487,13 +533,10 @@ export class AuthService {
       throw new UnauthorizedException('Account is inactive or suspended');
     }
 
-    const accessToken = this.generateAccessToken(user);
-    const refreshToken = this.generateRefreshToken(user);
-    const hashedRefresh = await bcrypt.hash(this.hashToken(refreshToken), 10);
-    await this.usersRepository.update({ id: user.id }, { refreshToken: hashedRefresh });
+    const { token, refreshToken } = await this.issueSessionTokens(user);
 
     return {
-      token: accessToken,
+      token,
       refreshToken,
       user: this.sanitizeUser(user),
     };
@@ -509,7 +552,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
-    if (payload?.type !== 'refresh' || !payload?.sub) {
+    if (payload?.type !== 'refresh' || !payload?.sub || !payload?.jti) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
@@ -517,32 +560,72 @@ export class AuthService {
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
+    let reuseFamilyId: string | null = null;
+
     try {
-      const user = await queryRunner.manager.findOne(User, {
-        where: { id: payload.sub },
-        select: ['id', 'email', 'role', 'isActive', 'isEmailVerified', 'refreshToken'],
+      const tokenRecord = await queryRunner.manager.findOne(RefreshToken, {
+        where: { id: payload.jti },
         lock: { mode: 'pessimistic_write' },
       });
+      const user = await queryRunner.manager.findOne(User, {
+        where: { id: payload.sub },
+        select: ['id', 'email', 'role', 'isActive', 'isEmailVerified'],
+      });
 
-      if (!user || !user.isActive || !user.isEmailVerified || !user.refreshToken) {
+      if (
+        !user ||
+        !user.isActive ||
+        !user.isEmailVerified ||
+        !tokenRecord ||
+        tokenRecord.userId !== user.id
+      ) {
         throw new UnauthorizedException('Invalid or expired refresh token');
       }
 
-      const isMatch = await bcrypt.compare(this.hashToken(refreshToken), user.refreshToken);
+      if (tokenRecord.revokedAt !== null || tokenRecord.replacedByTokenId !== null) {
+        reuseFamilyId = tokenRecord.familyId;
+        throw new UnauthorizedException('Refresh token reuse detected');
+      }
+
+      if (new Date(tokenRecord.expiresAt) <= new Date()) {
+        throw new UnauthorizedException('Invalid or expired refresh token');
+      }
+
+      const isMatch = await bcrypt.compare(this.hashToken(refreshToken), tokenRecord.tokenHash);
       if (!isMatch) {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
+      const newJti = crypto.randomUUID();
       const newAccessToken = this.generateAccessToken(user);
-      const newRefreshToken = this.generateRefreshToken(user);
+      const newRefreshToken = this.generateRefreshToken(user, newJti, tokenRecord.familyId);
       const hashedNewRefresh = await bcrypt.hash(this.hashToken(newRefreshToken), 10);
 
-      await queryRunner.manager.update(User, { id: user.id }, { refreshToken: hashedNewRefresh });
+      await queryRunner.manager.update(
+        RefreshToken,
+        { id: tokenRecord.id },
+        { revokedAt: new Date(), replacedByTokenId: newJti },
+      );
+      const nextRecord = queryRunner.manager.create(RefreshToken, {
+        id: newJti,
+        userId: user.id,
+        familyId: tokenRecord.familyId,
+        tokenHash: hashedNewRefresh,
+        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
+        revokedAt: null,
+        replacedByTokenId: null,
+      });
+      await queryRunner.manager.save(RefreshToken, nextRecord);
       await queryRunner.commitTransaction();
 
       return { token: newAccessToken, refreshToken: newRefreshToken };
     } catch (error) {
       await queryRunner.rollbackTransaction();
+      if (reuseFamilyId) {
+        await this.refreshTokensRepository
+          .update({ familyId: reuseFamilyId, revokedAt: IsNull() }, { revokedAt: new Date() })
+          .catch(() => null);
+      }
       if (error instanceof UnauthorizedException) {
         throw error;
       }
@@ -617,6 +700,10 @@ export class AuthService {
     user.resetPasswordExpires = null;
     user.refreshToken = null; // invalidate all sessions
     await this.usersRepository.save(user);
+    await this.refreshTokensRepository.update(
+      { userId: user.id, revokedAt: IsNull() },
+      { revokedAt: new Date() },
+    );
 
     return { message: 'Password reset successfully. Please log in.' };
   }

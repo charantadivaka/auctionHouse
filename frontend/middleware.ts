@@ -22,6 +22,15 @@ function decodeJwtPayload(token: string): DecodedTokenPayload | null {
   }
 }
 
+function buildRedirectUrl(request: NextRequest, pathAndQuery: string): URL {
+  const host = request.headers.get('host');
+  if (host) {
+    const protocol = request.nextUrl.protocol.replace(':', '') || 'http';
+    return new URL(pathAndQuery, `${protocol}://${host}`);
+  }
+  return new URL(pathAndQuery, request.url);
+}
+
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const token = request.cookies.get('token')?.value;
@@ -36,13 +45,13 @@ export function middleware(request: NextRequest) {
 
   if (isProtectedPath(pathname)) {
     if (!hasAccessStructure && !refreshToken && !hasSessionHint) {
-      const loginUrl = new URL('/login', request.url);
+      const loginUrl = buildRedirectUrl(request, '/login');
       loginUrl.searchParams.set('redirect', `${pathname}${search}`);
       return NextResponse.redirect(loginUrl);
     }
 
     if ((pathname === '/admin' || pathname.startsWith('/admin/')) && hasAccessStructure && payload?.role !== 'admin') {
-      return NextResponse.redirect(new URL('/', request.url));
+      return NextResponse.redirect(buildRedirectUrl(request, '/'));
     }
 
     return NextResponse.next();
@@ -53,7 +62,7 @@ export function middleware(request: NextRequest) {
     isUnexpired &&
     !request.nextUrl.searchParams.has('error')
   ) {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+    return NextResponse.redirect(buildRedirectUrl(request, '/dashboard'));
   }
 
   return NextResponse.next();
