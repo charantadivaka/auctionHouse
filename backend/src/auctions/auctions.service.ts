@@ -23,6 +23,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
 import { CloudinaryService } from '../uploads/cloudinary.service';
+import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
 @Injectable()
 export class AuctionsService {
@@ -111,30 +112,8 @@ export class AuctionsService {
     return this.sanitizeAuction(savedAuction, creatorId);
   }
 
-  private sanitizeCreator(creator: any) {
-    if (!creator) return creator;
-    return {
-      id: creator.id,
-      name: creator.name,
-      avatarUrl: creator.avatarUrl ?? null,
-      sellerRating: creator.sellerRating ?? 0,
-      totalRatingsCount: creator.totalRatingsCount ?? 0,
-      isEmailVerified: creator.isEmailVerified ?? true,
-      createdAt: creator.createdAt,
-    };
-  }
-
   sanitizeAuction(auction: any, viewerId?: string): any {
-    if (!auction) return auction;
-    const isCreator = Boolean(viewerId && auction.creator?.id === viewerId);
-    const hasReservePrice = auction.reservePrice !== null && auction.reservePrice !== undefined;
-    const { reservePrice: _rp, ...rest } = auction;
-    return {
-      ...rest,
-      hasReservePrice,
-      ...(isCreator ? { reservePrice: auction.reservePrice } : {}),
-      creator: auction.creator ? this.sanitizeCreator(auction.creator) : auction.creator,
-    };
+    return sanitizeAuctionPayload(auction, viewerId);
   }
 
   async findAll(query: QueryAuctionDto) {

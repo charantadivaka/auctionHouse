@@ -35,6 +35,10 @@ describe('AdminService (P1 guards)', () => {
     createQueryRunner: jest.fn(),
   };
 
+  const auctionsGateway = {
+    server: { to: jest.fn().mockReturnThis(), emit: jest.fn() },
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
@@ -46,10 +50,7 @@ describe('AdminService (P1 guards)', () => {
         { provide: getQueueToken('auctions'), useValue: queue },
         { provide: NotificationsService, useValue: { create: jest.fn() } },
         { provide: NotificationsGateway, useValue: { sendNotificationToUser: jest.fn() } },
-        {
-          provide: AuctionsGateway,
-          useValue: { server: { to: jest.fn().mockReturnThis(), emit: jest.fn() } },
-        },
+        { provide: AuctionsGateway, useValue: auctionsGateway },
       ],
     }).compile();
 
@@ -75,6 +76,74 @@ describe('AdminService (P1 guards)', () => {
 
     await expect(service.cancelAuction('auction-1')).rejects.toThrow(BadRequestException);
     expect(qr.rollbackTransaction).toHaveBeenCalled();
+  });
+
+  it('should lock only auctions table and sanitize creator PII and reservePrice in WS broadcast on cancel', async () => {
+    const endTime = new Date(Date.now() + 60_000);
+    const activeAuction = {
+      id: 'auction-1',
+      title: 'Luxury Watch',
+      status: AuctionStatus.ACTIVE,
+      reservePrice: 500,
+      endTime,
+      creator: {
+        id: 'seller-1',
+        name: 'Seller Name',
+        email: 'seller-private@example.com',
+        phone: '+15551234567',
+        avatarUrl: null,
+        sellerRating: 4.8,
+        totalRatingsCount: 12,
+        isEmailVerified: true,
+        createdAt: new Date('2025-01-01T00:00:00Z'),
+      },
+    };
+    const qr = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValue(activeAuction),
+        save: jest.fn((_e, entity) => Promise.resolve(entity)),
+      },
+    };
+    dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+    await service.cancelAuction('auction-1');
+
+    expect(qr.manager.findOne).toHaveBeenCalledWith(
+      Auction,
+      expect.objectContaining({
+        where: { id: 'auction-1' },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator'],
+      }),
+    );
+    expect(qr.commitTransaction).toHaveBeenCalled();
+    expect(auctionsGateway.server.to).toHaveBeenCalledWith('auction-auction-1');
+    expect(auctionsGateway.server.emit).toHaveBeenCalledWith(
+      'auctionEnded',
+      expect.objectContaining({
+        id: 'auction-1',
+        status: AuctionStatus.CANCELLED,
+        hasReservePrice: true,
+        creator: {
+          id: 'seller-1',
+          name: 'Seller Name',
+          avatarUrl: null,
+          sellerRating: 4.8,
+          totalRatingsCount: 12,
+          isEmailVerified: true,
+          createdAt: new Date('2025-01-01T00:00:00Z'),
+        },
+      }),
+    );
+    const emittedPayload = auctionsGateway.server.emit.mock.calls[0][1];
+    expect(emittedPayload.reservePrice).toBeUndefined();
+    expect(emittedPayload.creator.email).toBeUndefined();
+    expect(emittedPayload.creator.phone).toBeUndefined();
   });
 
   it('should clear refreshToken when suspending a non-admin user', async () => {

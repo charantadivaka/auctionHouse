@@ -14,6 +14,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
+import { sanitizeAuction } from '../common/utils/auction-sanitizer.util';
 
 @Injectable()
 export class AdminService {
@@ -123,7 +124,7 @@ export class AdminService {
     try {
       const auction = await queryRunner.manager.findOne(Auction, {
         where: { id: auctionId },
-        lock: { mode: 'pessimistic_write' },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
         relations: ['creator'],
       });
       if (!auction) throw new NotFoundException('Auction not found');
@@ -155,11 +156,9 @@ export class AdminService {
 
     // Notify connected clients via WebSocket
     if (this.auctionsGateway?.server) {
-      const { reservePrice: _rp, ...safeSaved } = saved as any;
-      this.auctionsGateway.server.to(`auction-${auctionId}`).emit('auctionEnded', {
-        ...safeSaved,
-        hasReservePrice: saved.reservePrice !== null && saved.reservePrice !== undefined,
-      });
+      this.auctionsGateway.server
+        .to(`auction-${auctionId}`)
+        .emit('auctionEnded', sanitizeAuction(saved));
     }
 
     if (saved.creator?.id) {
