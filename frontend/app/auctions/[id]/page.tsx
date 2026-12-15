@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { getImageUrl } from '@/lib/media';
+import { getImageUrl, isNextImageSafe } from '@/lib/media';
 import type { Auction, Bid, ChatMessageItem, RatingItem } from '@/lib/types';
 
 const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
@@ -652,13 +652,26 @@ export default function AuctionDetails() {
               {images.length > 0 ? (
                 <div className="relative">
                   <div className="relative aspect-[16/10] overflow-hidden bg-gray-100">
-                    <Image 
-                      src={getImageUrl(images[activeImageIdx])} 
-                      alt={auction.title} 
-                      fill
-                      className="object-contain" 
-                      sizes="(max-width: 768px) 100vw, 66vw"
-                    />
+                    {(() => {
+                      const activeSrc = getImageUrl(images[activeImageIdx]);
+                      if (!activeSrc) return null;
+                      return isNextImageSafe(activeSrc) ? (
+                        <Image
+                          src={activeSrc}
+                          alt={auction.title}
+                          fill
+                          className="object-contain"
+                          sizes="(max-width: 768px) 100vw, 66vw"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={activeSrc}
+                          alt={auction.title}
+                          className="w-full h-full object-contain"
+                        />
+                      );
+                    })()}
                   </div>
                   {images.length > 1 && (
                     <>
@@ -669,18 +682,28 @@ export default function AuctionDetails() {
                         <ChevronRight className="w-4 h-4 text-gray-700" aria-hidden="true" />
                       </button>
                       <div className="flex gap-1.5 p-3 overflow-x-auto bg-gray-50 border-t border-gray-100">
-                        {images.map((img: string, i: number) => (
-                          <button
-                            key={i}
-                            type="button"
-                            aria-label={`View image ${i + 1}`}
-                            aria-current={i === activeImageIdx ? 'true' : undefined}
-                            onClick={() => setActiveImageIdx(i)}
-                            className={`relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${i === activeImageIdx ? 'border-indigo-500' : 'border-transparent opacity-60 hover:opacity-100'}`}
-                          >
-                            <Image src={getImageUrl(img)} alt="" fill className="object-cover" sizes="56px" />
-                          </button>
-                        ))}
+                        {images.map((img: string, i: number) => {
+                          const thumbSrc = getImageUrl(img);
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              aria-label={`View image ${i + 1}`}
+                              aria-current={i === activeImageIdx ? 'true' : undefined}
+                              onClick={() => setActiveImageIdx(i)}
+                              className={`relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border-2 transition-all ${i === activeImageIdx ? 'border-indigo-500' : 'border-transparent opacity-60 hover:opacity-100'}`}
+                            >
+                              {thumbSrc && (
+                                isNextImageSafe(thumbSrc) ? (
+                                  <Image src={thumbSrc} alt="" fill className="object-cover" sizes="56px" />
+                                ) : (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={thumbSrc} alt="" className="w-full h-full object-cover" />
+                                )
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </>
                   )}

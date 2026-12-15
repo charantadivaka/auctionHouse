@@ -10,7 +10,7 @@ import toast from 'react-hot-toast';
 import { Star, MapPin, Calendar, Users, UserPlus, UserMinus, Edit2, Package, Tag, AlertTriangle, RefreshCw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import Image from 'next/image';
-import { getImageUrl } from '@/lib/media';
+import { getImageUrl, isNextImageSafe } from '@/lib/media';
 import type { Auction, RatingItem, UserProfile } from '@/lib/types';
 
 function StarRating({ stars, size = 'sm' }: { stars: number; size?: 'sm' | 'md' }) {
@@ -400,11 +400,18 @@ export default function Profile() {
                   {auctions.map(auction => (
                     <Link key={auction.id} href={`/auctions/${auction.id}`} className="card group hover:shadow-lg hover:-translate-y-0.5 transition-all overflow-hidden flex flex-col">
                       <div className="relative aspect-[16/9] bg-gray-100 overflow-hidden">
-                        {auction.images?.length > 0 ? (
-                          <Image src={getImageUrl(auction.images[0])} alt={auction.title} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-cover group-hover:scale-105 transition-transform duration-500" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center"><Tag className="w-8 h-8 text-gray-300" /></div>
-                        )}
+                        {(() => {
+                          const imgSrc = auction.images?.length > 0 ? getImageUrl(auction.images[0]) : '';
+                          if (!imgSrc) {
+                            return <div className="w-full h-full flex items-center justify-center"><Tag className="w-8 h-8 text-gray-300" /></div>;
+                          }
+                          return isNextImageSafe(imgSrc) ? (
+                            <Image src={imgSrc} alt={auction.title} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw" className="object-cover group-hover:scale-105 transition-transform duration-500" />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={imgSrc} alt={auction.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                          );
+                        })()}
                       </div>
                       <div className="p-4 flex-1 flex flex-col">
                         <h3 className="font-semibold text-gray-900 mb-1 line-clamp-1 group-hover:text-indigo-600 transition-colors">{auction.title}</h3>

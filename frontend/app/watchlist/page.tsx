@@ -10,7 +10,7 @@ import Image from 'next/image';
 import CountdownTimer from '@/components/CountdownTimer';
 import toast from 'react-hot-toast';
 import { Heart, Tag, ArrowRight, Trash2 } from 'lucide-react';
-import { getImageUrl } from '@/lib/media';
+import { getImageUrl, isNextImageSafe } from '@/lib/media';
 import type { Auction } from '@/lib/types';
 
 export default function WatchlistPage() {
@@ -98,19 +98,32 @@ export default function WatchlistPage() {
               {items.map((auction) => (
                 <div key={auction.id} className="card overflow-hidden flex flex-col">
                   <div className="relative aspect-[4/3] bg-gray-100">
-                    {auction.images?.length > 0 ? (
-                      <Image
-                        src={getImageUrl(auction.images[0])}
-                        alt={auction.title}
-                        fill
-                        className="object-cover"
-                        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <Tag className="w-10 h-10 text-gray-300" />
-                      </div>
-                    )}
+                    {(() => {
+                      const imgSrc = auction.images?.length > 0 ? getImageUrl(auction.images[0]) : '';
+                      if (!imgSrc) {
+                        return (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Tag className="w-10 h-10 text-gray-300" />
+                          </div>
+                        );
+                      }
+                      return isNextImageSafe(imgSrc) ? (
+                        <Image
+                          src={imgSrc}
+                          alt={auction.title}
+                          fill
+                          className="object-cover"
+                          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 25vw"
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={imgSrc}
+                          alt={auction.title}
+                          className="w-full h-full object-cover"
+                        />
+                      );
+                    })()}
                     <button
                       type="button"
                       onClick={() => handleRemove(auction.id)}

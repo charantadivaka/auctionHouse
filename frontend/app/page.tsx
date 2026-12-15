@@ -9,20 +9,13 @@ import { Tag, ArrowRight, Search, TrendingUp, Zap, Eye } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import CountdownTimer from '@/components/CountdownTimer';
 import { socketManager } from '@/lib/socket';
-import { getImageUrl } from '@/lib/media';
+import { getImageUrl, isNextImageSafe } from '@/lib/media';
 import { useSharedNow } from '@/lib/clock';
 import type { Auction } from '@/lib/types';
 import toast from 'react-hot-toast';
 
 const CONDITIONS: Record<string, string> = {
   new: 'New', like_new: 'Like New', good: 'Good', fair: 'Fair', poor: 'Poor',
-};
-
-const isNextImageSafe = (url: string) => {
-  if (!url) return false;
-  if (url.startsWith('https://')) return true;
-  if (url.startsWith('http://localhost:3001/uploads/')) return true;
-  return false;
 };
 
 function AuctionCard({ auction }: { auction: Auction }) {

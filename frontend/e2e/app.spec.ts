@@ -236,7 +236,7 @@ test.describe('AuctionHouse Frontend E2E', () => {
     await searchBox.press('Enter');
 
     await expect(page).toHaveURL(/\?search=Omega/);
-    expect(seenQueries.some((u) => u.includes('search=Omega'))).toBe(true);
+    await expect.poll(() => seenQueries.some((u) => u.includes('search=Omega'))).toBe(true);
   });
 
   test('handles unverified login resend-verification and completes 2-step OTP login', async ({
@@ -373,7 +373,7 @@ test.describe('AuctionHouse Frontend E2E', () => {
       id: auctionId,
       title: 'Rare Collectible Camera',
       description: 'Mint Leica M3 with 50mm lens.',
-      images: [],
+      images: ['http://example.com/camera.jpg'],
       condition: 'like_new',
       startingPrice: 1000,
       currentPrice: 1000,
@@ -408,6 +408,9 @@ test.describe('AuctionHouse Frontend E2E', () => {
       }
     });
 
+    await page.route('http://example.com/camera.jpg', (r) =>
+      r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('') }),
+    );
     await page.route(`${API_URL}/bids/auction/${auctionId}**`, (r) =>
       r.fulfill({
         status: 200,
