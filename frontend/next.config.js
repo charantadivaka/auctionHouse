@@ -1,5 +1,60 @@
 /** @type {import('next').NextConfig} */
 
+const parseOrigin = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return null;
+  }
+};
+
+const parseRemotePattern = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const parsed = new URL(rawUrl);
+    const protocol = parsed.protocol.replace(':', '');
+    if (protocol !== 'http' && protocol !== 'https') return null;
+    return {
+      protocol,
+      hostname: parsed.hostname,
+      ...(parsed.port ? { port: parsed.port } : {}),
+      pathname: '/uploads/**',
+    };
+  } catch {
+    return null;
+  }
+};
+
+const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || apiUrl;
+const apiOrigin = parseOrigin(apiUrl) || 'http://localhost:3001';
+const socketOrigin = parseOrigin(socketUrl) || apiOrigin;
+
+const connectSources = Array.from(
+  new Set(["'self'", 'ws:', 'wss:', apiOrigin, socketOrigin]),
+);
+const imgSources = Array.from(
+  new Set(["'self'", 'data:', 'blob:', 'https://ui-avatars.com', 'https://res.cloudinary.com', apiOrigin]),
+);
+const isHttpsDeployment =
+  apiOrigin.startsWith('https://') || socketOrigin.startsWith('https://');
+
+const cspDirectives = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  `img-src ${imgSources.join(' ')}`,
+  "font-src 'self'",
+  `connect-src ${connectSources.join(' ')}`,
+  "frame-src https://www.youtube.com https://player.vimeo.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  ...(isHttpsDeployment ? ['upgrade-insecure-requests'] : []),
+];
+
 // Security headers applied to every Next.js page response.
 // Keep in sync with backend Helmet CSP in backend/src/main.ts.
 const securityHeaders = [
@@ -38,32 +93,20 @@ const securityHeaders = [
     // img-src:
     //   ui-avatars.com    — avatar fallback images
     //   res.cloudinary.com — uploaded auction images
-    //   localhost:3001    — local dev upload fallback
+    //   apiOrigin         — configured backend /uploads fallback
     //
     // connect-src:
     //   ws: wss:          — Socket.IO WebSocket transport
-    //   The backend origin is intentionally left as 'self' equivalent via ws/wss.
-    //   Axios REST calls go to the same origin in production or via CORS in dev.
+    //   apiOrigin / socketOrigin — configured backend API & WebSocket origins
     //
     // frame-src:
     //   youtube.com / vimeo.com — embedded product videos on auction detail pages
     key: 'Content-Security-Policy',
-    value: [
-      "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https://ui-avatars.com https://res.cloudinary.com http://localhost:3001",
-      "font-src 'self'",
-      "connect-src 'self' ws: wss: http://localhost:3001 https://localhost:3001",
-      "frame-src https://www.youtube.com https://player.vimeo.com",
-      "object-src 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "frame-ancestors 'none'",
-      "upgrade-insecure-requests",
-    ].join('; '),
+    value: cspDirectives.join('; '),
   },
 ];
+
+const apiRemotePattern = parseRemotePattern(apiUrl);
 
 const nextConfig = {
   output: 'standalone',
@@ -81,6 +124,7 @@ const nextConfig = {
 
   images: {
     remotePatterns: [
+      ...(apiRemotePattern ? [apiRemotePattern] : []),
       {
         protocol: 'http',
         hostname: 'localhost',
