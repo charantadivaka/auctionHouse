@@ -18,7 +18,11 @@ import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
 import { Auction } from '../auctions/auction.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
-import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
+import {
+  checkWsRateLimit,
+  cleanupWsRateLimit,
+  LocalRateEntry,
+} from '../common/utils/ws-rate-limit.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -78,7 +82,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   handleDisconnect(client: Socket) {
-    this.messageRateLimit.delete(`ws_rate:chat:${client.id}`);
+    cleanupWsRateLimit(this.messageRateLimit, 'ws_rate:chat', client.id, client.data.user?.sub);
     if (client.data.user) {
       const userId = client.data.user.sub;
       const sockets = this.onlineUsers.get(userId);

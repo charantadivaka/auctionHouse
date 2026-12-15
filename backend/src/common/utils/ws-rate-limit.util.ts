@@ -27,6 +27,12 @@ export async function checkWsRateLimit(
   const now = Date.now();
   const entry = fallbackMap.get(key);
   if (!entry || entry.resetAt <= now) {
+    // Sweep expired keys from the fallback map so entries do not accumulate unboundedly
+    for (const [entryKey, entryValue] of fallbackMap.entries()) {
+      if (entryValue.resetAt <= now) {
+        fallbackMap.delete(entryKey);
+      }
+    }
     fallbackMap.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
     return true;
   }
@@ -35,4 +41,25 @@ export async function checkWsRateLimit(
   }
   entry.count += 1;
   return true;
+}
+
+export function cleanupWsRateLimit(
+  fallbackMap: Map<string, LocalRateEntry>,
+  prefix: string,
+  clientId: string,
+  userId?: string,
+): void {
+  const now = Date.now();
+  fallbackMap.delete(`${prefix}:${clientId}`);
+  if (userId) {
+    const userEntry = fallbackMap.get(`${prefix}:${userId}`);
+    if (userEntry && userEntry.resetAt <= now) {
+      fallbackMap.delete(`${prefix}:${userId}`);
+    }
+  }
+  for (const [entryKey, entryValue] of fallbackMap.entries()) {
+    if (entryValue.resetAt <= now) {
+      fallbackMap.delete(entryKey);
+    }
+  }
 }

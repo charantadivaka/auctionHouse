@@ -18,7 +18,11 @@ import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
 import { Auction } from './auction.entity';
 import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
-import { checkWsRateLimit, LocalRateEntry } from '../common/utils/ws-rate-limit.util';
+import {
+  checkWsRateLimit,
+  cleanupWsRateLimit,
+  LocalRateEntry,
+} from '../common/utils/ws-rate-limit.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,7 +68,7 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   handleDisconnect(client: Socket) {
-    this.bidRateLimit.delete(`ws_rate:bid:${client.id}`);
+    cleanupWsRateLimit(this.bidRateLimit, 'ws_rate:bid', client.id, client.data.user?.sub);
   }
 
   private checkBidRateLimit(key: string): Promise<boolean> {

@@ -40,15 +40,14 @@ export class WatchlistService {
 
   async remove(userId: string, auctionId: string): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
-      const item = await manager.findOne(WatchlistItem, {
-        where: { user: { id: userId }, auction: { id: auctionId } },
+      const result = await manager.delete(WatchlistItem, {
+        user: { id: userId },
+        auction: { id: auctionId },
       });
 
-      if (!item) {
+      if (!result.affected) {
         throw new NotFoundException('Auction is not in your watchlist');
       }
-
-      await manager.remove(WatchlistItem, item);
       await manager
         .createQueryBuilder()
         .update(Auction)

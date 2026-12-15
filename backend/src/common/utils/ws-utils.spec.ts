@@ -2,7 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Socket } from 'socket.io';
 import { extractWsToken, verifyWsAccessToken } from './ws-auth.util';
-import { checkWsRateLimit, LocalRateEntry } from './ws-rate-limit.util';
+import { checkWsRateLimit, cleanupWsRateLimit, LocalRateEntry } from './ws-rate-limit.util';
 
 describe('ws-auth.util & ws-rate-limit.util', () => {
   it('extractWsToken prefers handshake auth.token over Authorization header and strips Bearer', () => {
@@ -49,5 +49,25 @@ describe('ws-auth.util & ws-rate-limit.util', () => {
     expect(await checkWsRateLimit(brokenRedis, map, 'k1', 2, 10)).toBe(true);
     expect(await checkWsRateLimit(brokenRedis, map, 'k1', 2, 10)).toBe(true);
     expect(await checkWsRateLimit(brokenRedis, map, 'k1', 2, 10)).toBe(false);
+  });
+
+  it('checkWsRateLimit sweeps expired entries and cleanupWsRateLimit prunes stale keys without wiping active users', async () => {
+    const now = Date.now();
+    const map = new Map<string, LocalRateEntry>([
+      ['ws_rate:bid:expired-user', { count: 5, resetAt: now - 1000 }],
+      ['ws_rate:bid:active-user', { count: 3, resetAt: now + 10_000 }],
+      ['ws_rate:bid:sock-1', { count: 1, resetAt: now + 10_000 }],
+    ]);
+
+    expect(await checkWsRateLimit(undefined, map, 'ws_rate:bid:new-user', 5, 10)).toBe(true);
+    expect(map.has('ws_rate:bid:expired-user')).toBe(false);
+    expect(map.has('ws_rate:bid:active-user')).toBe(true);
+    expect(map.has('ws_rate:bid:new-user')).toBe(true);
+
+    map.set('ws_rate:bid:stale-2', { count: 2, resetAt: now - 500 });
+    cleanupWsRateLimit(map, 'ws_rate:bid', 'sock-1', 'active-user');
+    expect(map.has('ws_rate:bid:sock-1')).toBe(false);
+    expect(map.has('ws_rate:bid:stale-2')).toBe(false);
+    expect(map.has('ws_rate:bid:active-user')).toBe(true);
   });
 });

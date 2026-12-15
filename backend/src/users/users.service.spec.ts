@@ -57,6 +57,7 @@ describe('UsersService', () => {
       findOne: jest.fn(),
       create: jest.fn((_entity, x) => x),
       save: jest.fn((_entity, x) => Promise.resolve(x)),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
       remove: jest.fn().mockResolvedValue(undefined),
       increment: jest.fn().mockResolvedValue(undefined),
       createQueryBuilder: jest.fn(() => qb),
@@ -210,14 +211,18 @@ describe('UsersService', () => {
     expect(txManager.increment).toHaveBeenCalledWith(User, { id: 'u2' }, 'followersCount', 1);
   });
 
-  it('unfollowUser throws NotFoundException when missing and removes follow otherwise', async () => {
-    txManager.findOne.mockResolvedValueOnce(null);
+  it('unfollowUser throws NotFoundException without decrementing counters when delete affects 0 rows', async () => {
+    txManager.delete.mockResolvedValueOnce({ affected: 0 });
     await expect(service.unfollowUser('u1', 'u2')).rejects.toThrow(NotFoundException);
+    expect(txManager.createQueryBuilder).not.toHaveBeenCalled();
 
-    const existing = { id: 'f1' };
-    txManager.findOne.mockResolvedValueOnce(existing);
+    txManager.delete.mockResolvedValueOnce({ affected: 1 });
     const res = await service.unfollowUser('u1', 'u2');
-    expect(txManager.remove).toHaveBeenCalledWith(Follow, existing);
+    expect(txManager.delete).toHaveBeenCalledWith(Follow, {
+      follower: { id: 'u1' },
+      following: { id: 'u2' },
+    });
+    expect(txManager.createQueryBuilder).toHaveBeenCalledTimes(2);
     expect(res).toEqual({ message: 'Unfollowed successfully' });
   });
 

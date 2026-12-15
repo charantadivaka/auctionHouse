@@ -159,12 +159,13 @@ export class UsersService {
 
   async unfollowUser(followerId: string, followingId: string) {
     return this.dataSource.transaction(async (manager) => {
-      const follow = await manager.findOne(Follow, {
-        where: { follower: { id: followerId }, following: { id: followingId } },
+      const result = await manager.delete(Follow, {
+        follower: { id: followerId },
+        following: { id: followingId },
       });
-      if (!follow) throw new NotFoundException('You are not following this user');
-
-      await manager.remove(Follow, follow);
+      if (!result.affected) {
+        throw new NotFoundException('You are not following this user');
+      }
 
       await manager
         .createQueryBuilder()
