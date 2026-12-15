@@ -23,6 +23,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
 import { CloudinaryService } from '../uploads/cloudinary.service';
+import { escapeLikePattern } from '../common/utils/sql.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
 const MAX_AUCTION_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -147,23 +148,29 @@ export class AuctionsService {
       .leftJoinAndSelect('auction.creator', 'creator')
       .leftJoinAndSelect('auction.category', 'cat');
 
-    if (search) {
+    const trimmedSearch = search?.trim();
+    if (trimmedSearch) {
+      const escapedSearch = escapeLikePattern(trimmedSearch);
       qb.andWhere(
         new Brackets((cb) => {
-          cb.where('auction.title ILIKE :search', { search: `%${search}%` }).orWhere(
+          cb.where('auction.title ILIKE :search', { search: `%${escapedSearch}%` }).orWhere(
             'auction.description ILIKE :search',
-            { search: `%${search}%` },
+            { search: `%${escapedSearch}%` },
           );
         }),
       );
     }
 
-    if (seller) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seller);
+    const trimmedSeller = seller?.trim();
+    if (trimmedSeller) {
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        trimmedSeller,
+      );
       if (isUuid) {
-        qb.andWhere('creator.id = :seller', { seller });
+        qb.andWhere('creator.id = :seller', { seller: trimmedSeller });
       } else {
-        qb.andWhere('creator.name ILIKE :seller', { seller: `%${seller}%` });
+        const escapedSeller = escapeLikePattern(trimmedSeller);
+        qb.andWhere('creator.name ILIKE :seller', { seller: `%${escapedSeller}%` });
       }
     }
 

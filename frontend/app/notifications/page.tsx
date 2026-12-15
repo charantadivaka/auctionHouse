@@ -25,6 +25,7 @@ export default function NotificationsPage() {
   const router = useRouter();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [allTotal, setAllTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -44,10 +45,17 @@ export default function NotificationsPage() {
       if (Array.isArray(payload)) {
         setNotifications(payload);
         setTotal(payload.length);
+        if (filter === 'all') {
+          setAllTotal(payload.length);
+        }
         setTotalPages(1);
       } else {
+        const nextTotal = typeof payload?.total === 'number' ? payload.total : 0;
         setNotifications(Array.isArray(payload?.data) ? payload.data : []);
-        setTotal(typeof payload?.total === 'number' ? payload.total : 0);
+        setTotal(nextTotal);
+        if (filter === 'all') {
+          setAllTotal(nextTotal);
+        }
         setTotalPages(typeof payload?.totalPages === 'number' ? Math.max(1, payload.totalPages) : 1);
       }
       await refreshUnread();
@@ -134,7 +142,7 @@ export default function NotificationsPage() {
                 filter === f ? 'bg-indigo-600 text-white shadow-sm' : 'text-gray-600 hover:text-gray-900'
               }`}
             >
-              {f === 'all' ? `All (${filter === 'all' ? total : notifications.length})` : `Unread (${unreadCount})`}
+              {f === 'all' ? `All (${allTotal})` : `Unread (${unreadCount})`}
             </button>
           ))}
         </div>

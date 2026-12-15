@@ -6,6 +6,8 @@ import {
   Param,
   Patch,
   Delete,
+  HttpCode,
+  HttpStatus,
   UseGuards,
   Query,
   ParseUUIDPipe,
@@ -30,7 +32,6 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import { LimitQueryDto } from '../common/dto/pagination-query.dto';
-import { RolesGuard } from '../common/guards/roles.guard';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import { AuctionsGateway } from './auctions.gateway';
 
@@ -149,7 +150,7 @@ export class AuctionsController {
     description: 'Auction creator or admin can delete. Cannot delete active auctions with bids.',
   })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(JwtAuthGuard)
   @Delete(':id')
   async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User): Promise<void> {
     return this.auctionsService.remove(id, user.id, user.role);
@@ -162,6 +163,7 @@ export class AuctionsController {
   })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
   @Post(':id/end')
   async manualEnd(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     const endedAuction = await this.auctionsService.manualEndAuction(id, user.id);
@@ -178,6 +180,7 @@ export class AuctionsController {
   })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
   @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
   @Post(':id/pay')
   async markAsPaid(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
     return this.auctionsService.markAsPaid(id, user.id);

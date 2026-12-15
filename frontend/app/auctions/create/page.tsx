@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiErrorMessage } from '@/lib/api';
+import { getImageUrl } from '@/lib/media';
 import Navbar from '@/components/Navbar';
 import { Image as ImageIcon, DollarSign, Clock, Timer, AlertCircle, Plus, X, Video } from 'lucide-react';
 
@@ -182,8 +183,8 @@ export default function CreateAuction() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label>
-                <select name="categoryId" required value={form.categoryId} onChange={handleChange} className="input-field" suppressHydrationWarning>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Category (optional)</label>
+                <select name="categoryId" value={form.categoryId} onChange={handleChange} className="input-field" suppressHydrationWarning>
                   <option value="">Select category</option>
                   {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
@@ -253,7 +254,7 @@ export default function CreateAuction() {
                 <div className="grid grid-cols-5 gap-4">
                   {imageUrls.map((url, idx) => (
                     <div key={idx} className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 group bg-gray-50">
-                      <img src={url} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
+                      <img src={getImageUrl(url)} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
                       <button 
                         type="button" 
                         onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))} 

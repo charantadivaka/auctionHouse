@@ -655,6 +655,26 @@ describe('AuctionsService', () => {
         maxPrice: 500,
       });
     });
+
+    it('should escape %, _, and \\ wildcards in ILIKE search and seller filters', async () => {
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+      };
+      repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+      await service.findAll({ search: ' 50%_watch\\ ', seller: 'Bob_100%' });
+      expect(qb.andWhere).toHaveBeenCalledWith('creator.name ILIKE :seller', {
+        seller: '%Bob\\_100\\%%',
+      });
+    });
   });
 
   describe('activateAuction()', () => {

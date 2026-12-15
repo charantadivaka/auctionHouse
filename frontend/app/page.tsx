@@ -127,6 +127,7 @@ function AuctionCard({ auction }: { auction: Auction }) {
 const SORT_OPTIONS = [
   { value: 'newest', label: 'Newest First' },
   { value: 'ending_soon', label: 'Ending Soon' },
+  { value: 'most_bids', label: 'Most Bids' },
   { value: 'price_asc', label: 'Price: Low to High' },
   { value: 'price_desc', label: 'Price: High to Low' },
   { value: 'most_viewed', label: 'Most Viewed' },
@@ -185,7 +186,7 @@ function HomeContent() {
   }, [page, search, sort, auctionType, selectedCategory]);
 
   useEffect(() => { fetchCategories(); }, []);
-  useEffect(() => { setPage(1); }, [search, sort, auctionType, selectedCategory]);
+  useEffect(() => { setPage(1); }, [search]);
   useEffect(() => {
     const controller = new AbortController();
     fetchAuctions(controller.signal);
@@ -304,7 +305,10 @@ function HomeContent() {
               {['', 'timed', 'manual'].map(type => (
                 <button
                   key={type}
-                  onClick={() => setAuctionType(type)}
+                  onClick={() => {
+                    setAuctionType(type);
+                    setPage(1);
+                  }}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                     auctionType === type
                       ? 'bg-indigo-600 text-white'
@@ -318,7 +322,10 @@ function HomeContent() {
 
             <select
               value={sort}
-              onChange={(e) => setSort(e.target.value)}
+              onChange={(e) => {
+                setSort(e.target.value);
+                setPage(1);
+              }}
               className="input-field w-auto py-1.5 px-3 text-sm bg-white border border-gray-200 rounded-full"
               suppressHydrationWarning
             >
@@ -335,7 +342,10 @@ function HomeContent() {
             <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">Categories</h3>
             <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-hide">
               <button
-                onClick={() => setSelectedCategory('')}
+                onClick={() => {
+                  setSelectedCategory('');
+                  setPage(1);
+                }}
                 className={`flex-shrink-0 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200 ${
                   selectedCategory === ''
                     ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
@@ -347,7 +357,10 @@ function HomeContent() {
               {categories.map((category) => (
                 <button
                   key={category.id}
-                  onClick={() => setSelectedCategory(category.slug)}
+                  onClick={() => {
+                    setSelectedCategory(category.slug);
+                    setPage(1);
+                  }}
                   className={`flex-shrink-0 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200 ${
                     selectedCategory === category.slug
                       ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
@@ -405,23 +418,26 @@ function HomeContent() {
                   Previous
                 </button>
                 <div className="flex items-center gap-1">
-                  {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-                    const p = page <= 3 ? i + 1 : page - 2 + i;
-                    if (p > totalPages) return null;
-                    return (
-                      <button
-                        key={p}
-                        onClick={() => setPage(p)}
-                        className={`w-9 h-9 rounded-lg text-sm font-medium transition-colors ${
-                          p === page
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white border border-gray-200 text-gray-700 hover:border-indigo-300'
-                        }`}
-                      >
-                        {p}
-                      </button>
-                    );
-                  })}
+                  {(() => {
+                    const windowSize = Math.min(5, totalPages);
+                    const startPage = Math.max(1, Math.min(page - 2, totalPages - windowSize + 1));
+                    return Array.from({ length: windowSize }, (_, i) => {
+                      const p = startPage + i;
+                      return (
+                        <button
+                          key={p}
+                          onClick={() => setPage(p)}
+                          className={`w-9 h-9 rounded-lg text-sm font-medium transition-colors ${
+                            p === page
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-white border border-gray-200 text-gray-700 hover:border-indigo-300'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      );
+                    });
+                  })()}
                 </div>
                 <button
                   onClick={() => setPage(p => Math.min(totalPages, p + 1))}

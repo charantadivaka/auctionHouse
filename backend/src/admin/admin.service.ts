@@ -16,6 +16,7 @@ import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
 import { sanitizeAuction } from '../common/utils/auction-sanitizer.util';
+import { escapeLikePattern } from '../common/utils/sql.util';
 
 @Injectable()
 export class AdminService {
@@ -62,7 +63,7 @@ export class AdminService {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));
     const trimmedSearch = search?.trim();
-    const escapedSearch = trimmedSearch ? trimmedSearch.replace(/[\\%_]/g, '\\$&') : '';
+    const escapedSearch = trimmedSearch ? escapeLikePattern(trimmedSearch) : '';
     const where = escapedSearch
       ? [{ name: ILike(`%${escapedSearch}%`) }, { email: ILike(`%${escapedSearch}%`) }]
       : undefined;

@@ -3,9 +3,10 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
 import { Activity, ArrowLeft, ArrowRight, Gavel, ExternalLink } from 'lucide-react';
 
 export default function MyBidsPage() {
@@ -34,6 +35,7 @@ export default function MyBidsPage() {
         setTotal(res.data.total || 0);
       } catch (err) {
         console.error('Failed to load bids', err);
+        toast.error(getApiErrorMessage(err, 'Failed to load your bid history'));
       } finally {
         setLoading(false);
       }

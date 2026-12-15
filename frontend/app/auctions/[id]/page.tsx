@@ -494,7 +494,9 @@ export default function AuctionDetails() {
     try {
       isWatchlisted ? await api.delete(`/watchlist/${id}`) : await api.post(`/watchlist/${id}`);
       setIsWatchlisted(!isWatchlisted);
-    } catch {}
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Failed to update watchlist'));
+    }
   };
 
   const handleManualEnd = async () => {
