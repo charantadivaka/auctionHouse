@@ -79,9 +79,10 @@ export class AuthService {
   }
 
   private generateAccessToken(user: User): string {
+    const expiresIn = this.configService.get<string>('JWT_EXPIRES_IN')?.trim() || '15m';
     return this.jwtService.sign(
       { sub: user.id, email: user.email, role: user.role, type: 'access' },
-      { expiresIn: '15m' },
+      { expiresIn } as any,
     );
   }
 

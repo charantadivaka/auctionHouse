@@ -64,7 +64,7 @@ const mockConfigService = () => ({
       JWT_SECRET: 'test-secret',
       JWT_REFRESH_SECRET: 'test-refresh-secret',
       FRONTEND_URL: 'http://localhost:3000',
-      JWT_EXPIRES_IN: '7d',
+      JWT_EXPIRES_IN: '15m',
     };
     return config[key] ?? fallback;
   }),
@@ -346,6 +346,29 @@ describe('AuthService', () => {
       expect(jwtService.sign).toHaveBeenCalledWith(
         { sub: user.id, email: user.email, role: user.role, type: 'access' },
         { expiresIn: '15m' },
+      );
+    });
+
+    it('should honor custom JWT_EXPIRES_IN from ConfigService when signing access token', async () => {
+      const user = makeUser();
+      redisClient.get.mockResolvedValue('123456');
+      redisClient.incr.mockResolvedValue(1);
+      repo.findOneBy.mockResolvedValue(user);
+      const cfg = (service as any).configService;
+      cfg.get.mockImplementation((key: string, fallback?: any) => {
+        const overrides: Record<string, any> = {
+          JWT_SECRET: 'test-secret',
+          JWT_REFRESH_SECRET: 'test-refresh-secret',
+          JWT_EXPIRES_IN: '30m',
+        };
+        return overrides[key] ?? fallback;
+      });
+
+      await service.verifyOtp('test@example.com', '123456', validChallenge);
+
+      expect(jwtService.sign).toHaveBeenCalledWith(
+        { sub: user.id, email: user.email, role: user.role, type: 'access' },
+        { expiresIn: '30m' },
       );
     });
   });
