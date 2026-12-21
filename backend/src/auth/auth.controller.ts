@@ -18,6 +18,7 @@ import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { User } from '../users/user.entity';
 import { VerifyEmailDto } from './dto/verify-email.dto';
@@ -172,19 +173,25 @@ export class AuthController {
   /** POST /auth/logout — revoke refresh token */
   @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Logout and revoke refresh token' })
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(OptionalJwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @Post('logout')
   async logout(
-    @CurrentUser() user: User,
+    @CurrentUser() user: User | null,
     @Res({ passthrough: true }) res: Response,
     @Req() req?: Request,
   ) {
     const refreshToken = req ? getCookieFromRequest(req, 'refreshToken') : undefined;
     this.clearRefreshCookie(res);
-    return refreshToken
-      ? this.authService.logout(user.id, refreshToken)
-      : this.authService.logout(user.id);
+    if (user?.id) {
+      return refreshToken
+        ? this.authService.logout(user.id, refreshToken)
+        : this.authService.logout(user.id);
+    }
+    if (refreshToken) {
+      return this.authService.logoutByRefreshToken(refreshToken);
+    }
+    return { message: 'Logged out successfully' };
   }
 
   /** GET /auth/me — returns current authenticated user */

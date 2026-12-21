@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import Cookies from 'js-cookie';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 
@@ -14,36 +13,23 @@ function AuthCallbackContent() {
 
   useEffect(() => {
     const code = searchParams.get('code');
-    if (code) {
-      if (exchangedRef.current === code) return;
-      exchangedRef.current = code;
-
-      api
-        .post('/auth/google/exchange', { code })
-        .then((res) => {
-          login(res.data.token, res.data.user);
-          router.push('/dashboard');
-        })
-        .catch(() => {
-          router.push('/login?error=OAuthFailed');
-        });
+    if (!code) {
+      router.push('/login?error=OAuthFailed');
       return;
     }
 
-    const token = Cookies.get('token') || searchParams.get('token');
-    if (token) {
-      api
-        .get('/auth/me', { headers: { Authorization: `Bearer ${token}` } })
-        .then((res) => {
-          login(token, res.data);
-          router.push('/dashboard');
-        })
-        .catch(() => {
-          router.push('/login?error=FailedToFetchProfile');
-        });
-    } else {
-      router.push('/login?error=OAuthFailed');
-    }
+    if (exchangedRef.current === code) return;
+    exchangedRef.current = code;
+
+    api
+      .post('/auth/google/exchange', { code })
+      .then((res) => {
+        login(res.data.token, res.data.user);
+        router.push('/dashboard');
+      })
+      .catch(() => {
+        router.push('/login?error=OAuthFailed');
+      });
   }, [searchParams, router, login]);
 
   return (

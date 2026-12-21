@@ -651,6 +651,22 @@ describe('AuthService', () => {
       expect(res.message).toContain('Logged out');
     });
 
+    it('should revoke session family via logoutByRefreshToken() when access token is expired', async () => {
+      jwtService.verify.mockReturnValueOnce({
+        sub: 'user-1',
+        type: 'refresh',
+        jti: 'jti-exp',
+        familyId: 'family-exp',
+      });
+
+      const res = await service.logoutByRefreshToken('refresh-tok');
+      expect(refreshTokensRepo.update).toHaveBeenCalledWith(
+        { userId: 'user-1', familyId: 'family-exp', revokedAt: IsNull() },
+        { revokedAt: expect.any(Date) },
+      );
+      expect(res.message).toContain('Logged out');
+    });
+
     it('should resend verification email for unverified user when not on cooldown', async () => {
       redisClient.get.mockResolvedValueOnce(null);
       repo.findOneBy.mockResolvedValueOnce(makeUser({ isEmailVerified: false }));

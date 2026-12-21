@@ -21,6 +21,7 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
     verifyOtp: jest.fn(),
     refreshTokens: jest.fn(),
     logout: jest.fn(),
+    logoutByRefreshToken: jest.fn(),
     googleLogin: jest.fn(),
     createGoogleOAuthCode: jest.fn(),
     exchangeGoogleOAuthCode: jest.fn(),
@@ -106,6 +107,21 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
     await controller.logout({ id: 'u-1' } as any, res, req);
 
     expect(authService.logout).toHaveBeenCalledWith('u-1', 'tok-session-1');
+  });
+
+  it('logout() revokes session by refresh cookie when access token is absent or expired', async () => {
+    authService.logoutByRefreshToken.mockResolvedValue({ message: 'Logged out successfully' });
+    const res: any = { clearCookie: jest.fn() };
+    const req: any = { headers: { cookie: 'refreshToken=tok-expired-access' } };
+
+    const result = await controller.logout(null, res, req);
+
+    expect(res.clearCookie).toHaveBeenCalledWith(
+      'refreshToken',
+      expect.objectContaining({ httpOnly: true, path: '/auth' }),
+    );
+    expect(authService.logoutByRefreshToken).toHaveBeenCalledWith('tok-expired-access');
+    expect(result).toEqual({ message: 'Logged out successfully' });
   });
 
   it('googleAuthRedirect() redirects with one-time code without setting non-HttpOnly token cookie', async () => {

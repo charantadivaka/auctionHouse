@@ -300,8 +300,24 @@ export class AuthService {
     };
   }
 
+  private async revokeSessionTokens(userId: string, familyId?: string): Promise<void> {
+    if (familyId) {
+      await this.refreshTokensRepository.update(
+        { userId, familyId, revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+    } else {
+      await this.refreshTokensRepository.update(
+        { userId, revokedAt: IsNull() },
+        { revokedAt: new Date() },
+      );
+      await this.usersRepository.update({ id: userId }, { refreshToken: null });
+    }
+    await this.revokeAccessTokensForUser(userId);
+  }
+
   async logout(userId: string, refreshToken?: string) {
-    let familyRevoked = false;
+    let familyId: string | undefined;
     if (refreshToken) {
       try {
         const payload: any = this.jwtService.verify(refreshToken, {
@@ -309,27 +325,29 @@ export class AuthService {
           ignoreExpiration: true,
         });
         if (payload?.type === 'refresh' && payload?.sub === userId && payload?.familyId) {
-          await this.refreshTokensRepository.update(
-            { userId, familyId: payload.familyId, revokedAt: IsNull() },
-            { revokedAt: new Date() },
-          );
-          familyRevoked = true;
+          familyId = payload.familyId;
         }
       } catch {
-        // Invalid cookie signature; fall back to revoking all user sessions below
+        // Invalid cookie signature; fall back to revoking all user sessions
       }
     }
 
-    if (!familyRevoked) {
-      await this.refreshTokensRepository.update(
-        { userId, revokedAt: IsNull() },
-        { revokedAt: new Date() },
-      );
-      await this.usersRepository.update({ id: userId }, { refreshToken: null });
+    await this.revokeSessionTokens(userId, familyId);
+    return { message: 'Logged out successfully' };
+  }
+
+  async logoutByRefreshToken(refreshToken: string) {
+    try {
+      const payload: any = this.jwtService.verify(refreshToken, {
+        secret: this.getRefreshSecret(),
+        ignoreExpiration: true,
+      });
+      if (payload?.type === 'refresh' && typeof payload?.sub === 'string') {
+        await this.revokeSessionTokens(payload.sub, payload.familyId);
+      }
+    } catch {
+      // Ignore malformed/invalid refresh cookie during idempotent logout
     }
-
-    await this.revokeAccessTokensForUser(userId);
-
     return { message: 'Logged out successfully' };
   }
 

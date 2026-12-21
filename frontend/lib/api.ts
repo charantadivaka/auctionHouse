@@ -5,11 +5,26 @@ import { isProtectedPath } from './auth-routes';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
-const getCookieOptions = (days: number) => ({
-  expires: days,
-  sameSite: 'lax' as const,
-  secure: typeof window !== 'undefined' && window.location.protocol === 'https:',
-});
+export const getTokenCookieOptions = (days?: number) => {
+  const remembered = Cookies.get('auth_remember');
+  const resolvedDays =
+    typeof days === 'number' ? days : remembered === '0' ? 1 : remembered === '1' ? 30 : 7;
+  return {
+    expires: resolvedDays,
+    sameSite: 'lax' as const,
+    secure: typeof window !== 'undefined' && window.location.protocol === 'https:',
+  };
+};
+
+export const clearClientSession = () => {
+  Cookies.remove('token');
+  Cookies.remove('auth_session');
+  Cookies.remove('auth_remember');
+  delete api.defaults.headers.common['Authorization'];
+  try {
+    localStorage.removeItem('auth_session');
+  } catch {}
+};
 
 export const api = axios.create({
   baseURL: API_URL,
@@ -58,6 +73,7 @@ api.interceptors.response.use(
       originalRequest.url?.includes('/auth/login') ||
       originalRequest.url?.includes('/auth/verify-otp') ||
       originalRequest.url?.includes('/auth/refresh') ||
+      originalRequest.url?.includes('/auth/logout') ||
       originalRequest.url?.includes('/auth/register') ||
       originalRequest.url?.includes('/auth/forgot-password') ||
       originalRequest.url?.includes('/auth/reset-password') ||
@@ -83,26 +99,21 @@ api.interceptors.response.use(
         const res = await axios.post(`${API_URL}/auth/refresh`, {}, { withCredentials: true });
         
         const { token } = res.data;
-        
-        Cookies.set('token', token, getCookieOptions(7));
-        
+
+        Cookies.set('token', token, getTokenCookieOptions());
+
         api.defaults.headers.common['Authorization'] = 'Bearer ' + token;
         originalRequest.headers.Authorization = 'Bearer ' + token;
 
         if (typeof window !== 'undefined') {
           socketManager.reconnectAll();
         }
-        
+
         processQueue(null, token);
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
-        Cookies.remove('token');
-        Cookies.remove('auth_session');
-        delete api.defaults.headers.common['Authorization'];
-        try {
-          localStorage.removeItem('auth_session');
-        } catch {}
+        clearClientSession();
         if (typeof window !== 'undefined' && isProtectedPath(window.location.pathname)) {
           const redirectTarget = `${window.location.pathname}${window.location.search}`;
           window.location.href = `/login?redirect=${encodeURIComponent(redirectTarget)}`;
