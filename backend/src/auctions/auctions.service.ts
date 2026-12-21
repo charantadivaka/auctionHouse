@@ -61,11 +61,15 @@ export class AuctionsService {
       throw new BadRequestException('End time must be in the future');
     }
 
+    const nowMs = Date.now();
     const startTimeDate = createAuctionDto.startTime
       ? new Date(createAuctionDto.startTime)
-      : new Date();
+      : new Date(nowMs);
     if (isNaN(startTimeDate.getTime())) {
       throw new BadRequestException('Invalid startTime date format');
+    }
+    if (createAuctionDto.startTime && startTimeDate.getTime() < nowMs - 60_000) {
+      throw new BadRequestException('Start time cannot be in the past');
     }
     if (startTimeDate >= endTimeDate) {
       throw new BadRequestException('Start time must be before end time');
@@ -80,7 +84,7 @@ export class AuctionsService {
       endTime: endTimeDate,
       currentPrice: createAuctionDto.startingPrice,
       creator: { id: creatorId },
-      status: startTimeDate > new Date() ? AuctionStatus.PENDING : AuctionStatus.ACTIVE,
+      status: startTimeDate.getTime() > nowMs ? AuctionStatus.PENDING : AuctionStatus.ACTIVE,
     });
 
     if (createAuctionDto.categoryId) {
@@ -767,6 +771,7 @@ export class AuctionsService {
           auction.status = AuctionStatus.CANCELLED;
         } else {
           auction.status = AuctionStatus.SOLD;
+          auction.paymentStatus = PaymentStatus.PENDING;
           auction.winnerId = highestBid.bidder.id;
           winnerId = highestBid.bidder.id;
           winnerAmount = Number(highestBid.amount);

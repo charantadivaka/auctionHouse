@@ -164,6 +164,22 @@ describe('AuctionsService', () => {
         ),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('should throw BadRequestException if startTime is in the past', async () => {
+      await expect(
+        service.create(
+          {
+            title: 'T',
+            description: 'D',
+            startingPrice: 10,
+            startTime: new Date(Date.now() - 120_000).toISOString(),
+            endTime: new Date(Date.now() + 3600_000).toISOString(),
+            auctionType: AuctionType.TIMED,
+          } as any,
+          'user-1',
+        ),
+      ).rejects.toThrow('Start time cannot be in the past');
+    });
   });
 
   // ── findOne() ─────────────────────────────────────────────────────────────
@@ -598,6 +614,39 @@ describe('AuctionsService', () => {
 
       const res = await service.endAuction('auction-1', { force: true });
       expect(res?.status).toBe(AuctionStatus.CANCELLED);
+    });
+
+    it('should set status to SOLD and paymentStatus to PENDING when highest bid wins', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        paymentStatus: PaymentStatus.NONE,
+      });
+      const winningBid = {
+        id: 'bid-win-1',
+        amount: '150.00',
+        isWinningBid: false,
+        bidder: { id: 'winner-1' },
+      };
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction).mockResolvedValueOnce(winningBid),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const res = await service.endAuction('auction-1', { force: true });
+      expect(res?.status).toBe(AuctionStatus.SOLD);
+      expect(res?.paymentStatus).toBe(PaymentStatus.PENDING);
+      expect(res?.winnerId).toBe('winner-1');
+      expect(winningBid.isWinningBid).toBe(true);
     });
   });
 
