@@ -82,6 +82,7 @@ const mockRedisClient = () => ({
   get: jest.fn().mockResolvedValue('123456'),
   del: jest.fn().mockResolvedValue(1),
   incr: jest.fn().mockResolvedValue(1),
+  expire: jest.fn().mockResolvedValue(1),
 });
 
 const mockQueryRunner = () => ({
@@ -341,6 +342,30 @@ describe('AuthService', () => {
         service.resetPassword('test@example.com', 'anytoken', 'newpass'),
       ).rejects.toThrow(BadRequestException);
     });
+
+    it('should revoke refresh tokens and active access tokens on successful password reset', async () => {
+      const hashedToken = bcrypt.hashSync('valid-reset-token', 10);
+      repo.findOneBy.mockResolvedValue(
+        makeUser({
+          id: 'user-1',
+          resetPasswordToken: hashedToken,
+          resetPasswordExpires: new Date(Date.now() + 60_000),
+        }),
+      );
+
+      await service.resetPassword('test@example.com', 'valid-reset-token', 'NewStrongPass1!');
+
+      expect(refreshTokensRepo.update).toHaveBeenCalledWith(
+        { userId: 'user-1', revokedAt: IsNull() },
+        { revokedAt: expect.any(Date) },
+      );
+      expect(redisClient.set).toHaveBeenCalledWith(
+        'auth:revoked_before:user-1',
+        expect.stringMatching(/^\d+$/),
+        'EX',
+        900,
+      );
+    });
   });
 
   // ── verifyOtp() & refreshTokens() & resendOtp() (P0 security fixes) ───────
@@ -445,6 +470,28 @@ describe('AuthService', () => {
       await expect(service.resendOtp('test@example.com', 'valid-challenge')).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('should enforce max 3 OTP resends per login challenge jti', async () => {
+      jwtService.verify.mockReturnValue({
+        sub: 'user-1',
+        email: 'test@example.com',
+        type: 'otp_challenge',
+        jti: 'challenge-jti-1',
+      });
+      redisClient.get.mockResolvedValue(null);
+      repo.findOneBy.mockResolvedValue(makeUser());
+      redisClient.incr.mockResolvedValueOnce(4);
+
+      await expect(service.resendOtp('test@example.com', 'valid-challenge')).rejects.toThrow(
+        'Maximum OTP resend limit reached. Please log in again.',
+      );
+      expect(redisClient.del).toHaveBeenCalledWith(
+        'otp:test@example.com',
+        'otp_attempts:test@example.com',
+        'otp_cooldown:test@example.com',
+      );
+      expect(mailService.sendOtp).not.toHaveBeenCalled();
     });
   });
 
@@ -571,13 +618,19 @@ describe('AuthService', () => {
   });
 
   describe('logout() & resendVerificationEmail()', () => {
-    it('should revoke all user RefreshTokens on global logout()', async () => {
+    it('should revoke all user RefreshTokens and access tokens on global logout()', async () => {
       const res = await service.logout('user-1');
       expect(refreshTokensRepo.update).toHaveBeenCalledWith(
         { userId: 'user-1', revokedAt: IsNull() },
         { revokedAt: expect.any(Date) },
       );
       expect(repo.update).toHaveBeenCalledWith({ id: 'user-1' }, { refreshToken: null });
+      expect(redisClient.set).toHaveBeenCalledWith(
+        'auth:revoked_before:user-1',
+        expect.stringMatching(/^\d+$/),
+        'EX',
+        900,
+      );
       expect(res.message).toContain('Logged out');
     });
 

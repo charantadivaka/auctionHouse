@@ -16,13 +16,19 @@ describe('JwtStrategy', () => {
     get: jest.fn((key: string) => (key === 'JWT_SECRET' ? 'test-jwt-secret' : undefined)),
   };
 
+  const redisClient = {
+    get: jest.fn().mockResolvedValue(null),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    redisClient.get.mockResolvedValue(null);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         JwtStrategy,
         { provide: ConfigService, useValue: configService },
         { provide: getRepositoryToken(User), useValue: usersRepository },
+        { provide: 'REDIS_CLIENT', useValue: redisClient },
       ],
     }).compile();
 
@@ -98,5 +104,34 @@ describe('JwtStrategy', () => {
 
     expect(result).toBe(activeUser);
     expect(usersRepository.findOneBy).toHaveBeenCalledWith({ id: 'user-1' });
+  });
+
+  it('should reject access tokens issued before or at auth:revoked_before timestamp', async () => {
+    redisClient.get.mockResolvedValueOnce('1700000050');
+
+    await expect(
+      strategy.validate({
+        sub: 'user-1',
+        email: 'u@e.com',
+        role: 'user',
+        type: 'access',
+        iat: 1700000050,
+      }),
+    ).rejects.toThrow('Session has been revoked');
+
+    expect(usersRepository.findOneBy).not.toHaveBeenCalled();
+
+    const activeUser = { id: 'user-1', isActive: true, isEmailVerified: true } as User;
+    redisClient.get.mockResolvedValueOnce('1700000050');
+    usersRepository.findOneBy.mockResolvedValueOnce(activeUser);
+
+    const freshResult = await strategy.validate({
+      sub: 'user-1',
+      email: 'u@e.com',
+      role: 'user',
+      type: 'access',
+      iat: 1700000051,
+    });
+    expect(freshResult).toBe(activeUser);
   });
 });

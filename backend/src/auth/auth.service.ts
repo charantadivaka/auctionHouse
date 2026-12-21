@@ -20,6 +20,24 @@ import { LoginDto } from './dto/login.dto';
 import { MailService } from '../mail/mail.service';
 
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_OTP_RESENDS_PER_CHALLENGE = 3;
+export const ACCESS_REVOKED_BEFORE_PREFIX = 'auth:revoked_before:';
+
+function parseExpiresInSeconds(raw?: string): number {
+  const trimmed = raw?.trim() || '15m';
+  const match = /^(\d+)\s*([smhd]?)$/i.exec(trimmed);
+  if (!match) return 900;
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const multipliers: Record<string, number> = {
+    '': 1,
+    s: 1,
+    m: 60,
+    h: 3600,
+    d: 86400,
+  };
+  return Math.max(60, value * (multipliers[unit] ?? 60));
+}
 
 @Injectable()
 export class AuthService {
@@ -63,7 +81,11 @@ export class AuthService {
     return crypto.createHmac('sha256', jwtSecret).update('otp_challenge_v1').digest('hex');
   }
 
-  private verifyChallengeToken(email: string, challengeToken: string, missingMsg: string): void {
+  private verifyChallengeToken(
+    email: string,
+    challengeToken: string,
+    missingMsg: string,
+  ): { sub?: string; email?: string; type?: string; jti?: string } {
     if (!challengeToken) {
       throw new UnauthorizedException(missingMsg);
     }
@@ -78,9 +100,18 @@ export class AuthService {
       ) {
         throw new UnauthorizedException('Invalid login session');
       }
+      return challenge;
     } catch {
       throw new UnauthorizedException('Login session expired. Please log in again.');
     }
+  }
+
+  private async revokeAccessTokensForUser(userId: string): Promise<void> {
+    const ttlSeconds = parseExpiresInSeconds(this.configService.get<string>('JWT_EXPIRES_IN'));
+    const revokedAtSec = Math.floor(Date.now() / 1000);
+    await this.redis
+      .set(`${ACCESS_REVOKED_BEFORE_PREFIX}${userId}`, String(revokedAtSec), 'EX', ttlSeconds)
+      .catch(() => null);
   }
 
   private generateAccessToken(user: User): string {
@@ -297,6 +328,8 @@ export class AuthService {
       await this.usersRepository.update({ id: userId }, { refreshToken: null });
     }
 
+    await this.revokeAccessTokensForUser(userId);
+
     return { message: 'Logged out successfully' };
   }
 
@@ -341,7 +374,12 @@ export class AuthService {
     }
 
     const challengeToken = this.jwtService.sign(
-      { sub: user.id, email: normalizedEmail, type: 'otp_challenge' },
+      {
+        sub: user.id,
+        email: normalizedEmail,
+        type: 'otp_challenge',
+        jti: crypto.randomUUID(),
+      },
       { secret: this.getChallengeSecret(), expiresIn: '10m' },
     );
 
@@ -355,7 +393,7 @@ export class AuthService {
 
   async verifyOtp(email: string, otp: string, challengeToken: string) {
     const normalizedEmail = this.normalizeEmail(email);
-    this.verifyChallengeToken(
+    const challenge = this.verifyChallengeToken(
       normalizedEmail,
       challengeToken,
       'Valid login challenge is required to verify OTP',
@@ -384,7 +422,11 @@ export class AuthService {
     }
 
     // OTP is valid — clean up Redis keys
-    await this.redis.del(otpKey, attemptsKey, `otp_cooldown:${normalizedEmail}`);
+    const keysToDelete = [otpKey, attemptsKey, `otp_cooldown:${normalizedEmail}`];
+    if (challenge?.jti) {
+      keysToDelete.push(`otp_resends:${challenge.jti}`);
+    }
+    await this.redis.del(...keysToDelete);
 
     const user = await this.findUserWithSelect({ email: normalizedEmail });
     if (!user) throw new NotFoundException('User not found');
@@ -406,7 +448,7 @@ export class AuthService {
 
   async resendOtp(email: string, challengeToken: string) {
     const normalizedEmail = this.normalizeEmail(email);
-    this.verifyChallengeToken(
+    const challenge = this.verifyChallengeToken(
       normalizedEmail,
       challengeToken,
       'Valid login challenge is required to resend OTP',
@@ -429,9 +471,21 @@ export class AuthService {
       throw new UnauthorizedException('Please verify your email address before logging in');
     }
 
-    const otp = crypto.randomInt(100000, 1000000).toString();
     const otpKey = `otp:${normalizedEmail}`;
     const attemptsKey = `otp_attempts:${normalizedEmail}`;
+    const resendKey = challenge?.jti ? `otp_resends:${challenge.jti}` : null;
+    if (resendKey) {
+      const resendCount = await this.redis.incr(resendKey);
+      if (resendCount === 1 && typeof (this.redis as any).expire === 'function') {
+        await (this.redis as any).expire(resendKey, 600);
+      }
+      if (resendCount > MAX_OTP_RESENDS_PER_CHALLENGE) {
+        await this.redis.del(otpKey, attemptsKey, cooldownKey).catch(() => null);
+        throw new BadRequestException('Maximum OTP resend limit reached. Please log in again.');
+      }
+    }
+
+    const otp = crypto.randomInt(100000, 1000000).toString();
 
     await this.redis.set(otpKey, otp, 'EX', 300); // 5 min TTL
     await this.redis.set(attemptsKey, '0', 'EX', 300);
@@ -704,6 +758,7 @@ export class AuthService {
       { userId: user.id, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
+    await this.revokeAccessTokensForUser(user.id);
 
     return { message: 'Password reset successfully. Please log in.' };
   }
