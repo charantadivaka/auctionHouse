@@ -8,7 +8,7 @@ import { CorsIoAdapter } from './common/adapters/cors-io.adapter';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { createCorsOriginValidator, parseAllowedOrigins } from './common/utils/cors.util';
 import { parseTrustProxySetting } from './common/utils/proxy.util';
-import helmet from 'helmet';
+import { createSecurityHeadersMiddlewares } from './common/utils/helmet.util';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
 async function bootstrap() {
@@ -24,32 +24,15 @@ async function bootstrap() {
   // Enable shutdown hooks for graceful exit (e.g. BullMQ, TypeORM)
   app.enableShutdownHooks();
 
-  // Security: Helmet sets various HTTP headers to protect against well known vulnerabilities.
-  // CSP is configured explicitly for the API server responses.
+  // Security: Helmet sets HTTP security headers (with cross-origin CORP for /uploads assets
+  // and environment-aware CSP for API vs non-prod Swagger UI).
   // Note: the Next.js frontend has its own CSP configured in next.config.js headers().
-  app.use(
-    helmet({
-      // COEP disabled because the API serves Cloudinary image URLs referenced cross-origin.
-      // Re-evaluate when a credentialless COEP policy is adopted.
-      crossOriginEmbedderPolicy: false,
-      contentSecurityPolicy: {
-        directives: {
-          defaultSrc: ["'self'"],
-          scriptSrc: ["'self'"],
-          styleSrc: ["'self'"],
-          imgSrc: ["'self'", 'data:', 'https://res.cloudinary.com', 'https://ui-avatars.com'],
-          fontSrc: ["'self'"],
-          connectSrc: ["'self'"],
-          frameSrc: ["'none'"],
-          objectSrc: ["'none'"],
-          baseUri: ["'self'"],
-          formAction: ["'self'"],
-          frameAncestors: ["'none'"],
-          upgradeInsecureRequests: [],
-        },
-      },
-    }),
-  );
+  for (const middleware of createSecurityHeadersMiddlewares({
+    nodeEnv: configService.get<string>('NODE_ENV'),
+    backendUrl: configService.get<string>('BACKEND_URL'),
+  })) {
+    app.use(middleware);
+  }
 
   app.useGlobalPipes(
     new ValidationPipe({
