@@ -787,18 +787,102 @@ describe('AuctionsService', () => {
       );
     });
 
-    it('deletes all auction images after remove()', async () => {
+    it('deletes all auction images after remove() commits', async () => {
       const auction = makeAuction({
         images: ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
       });
-      repo.findOne.mockResolvedValueOnce(auction);
-      repo.remove.mockResolvedValueOnce(auction);
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn().mockResolvedValueOnce(0),
+          remove: jest.fn().mockResolvedValueOnce(auction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
 
       await service.remove('auction-1', 'seller-1', 'user');
 
+      expect(qr.manager.findOne).toHaveBeenCalledWith(
+        Auction,
+        expect.objectContaining({
+          where: { id: 'auction-1' },
+          lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        }),
+      );
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledTimes(2);
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/a.jpg');
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/b.jpg');
+    });
+
+    it('rolls back remove() and skips job/image cleanup when bids exist for non-admin', async () => {
+      const auction = makeAuction({
+        images: ['https://example.com/a.jpg'],
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn().mockResolvedValueOnce(1),
+          remove: jest.fn(),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(service.remove('auction-1', 'seller-1', 'user')).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.commitTransaction).not.toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
+      expect(qr.manager.remove).not.toHaveBeenCalled();
+      expect(queue.remove).not.toHaveBeenCalled();
+      expect(cloudinaryService.deleteImageByUrl).not.toHaveBeenCalled();
+    });
+
+    it('allows admin to remove() an auction even if it has bids or is sold', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.SOLD,
+        images: ['https://example.com/a.jpg'],
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn(),
+          remove: jest.fn().mockResolvedValueOnce(auction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await service.remove('auction-1', 'admin-1', 'admin');
+
+      expect(qr.manager.count).not.toHaveBeenCalled();
+      expect(qr.manager.remove).toHaveBeenCalledWith(Auction, auction);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(queue.remove).toHaveBeenCalledTimes(3);
+      expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith('https://example.com/a.jpg');
     });
   });
 

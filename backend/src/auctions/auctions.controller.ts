@@ -153,7 +153,12 @@ export class AuctionsController {
   @UseGuards(JwtAuthGuard)
   @Delete(':id')
   async remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User): Promise<void> {
-    return this.auctionsService.remove(id, user.id, user.role);
+    await this.auctionsService.remove(id, user.id, user.role);
+    if (this.auctionsGateway?.server) {
+      this.auctionsGateway.server
+        .to(`auction-${id}`)
+        .emit('auctionEnded', { id, status: AuctionStatus.CANCELLED });
+    }
   }
 
   @ApiBearerAuth('JWT')

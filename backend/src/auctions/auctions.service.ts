@@ -475,36 +475,60 @@ export class AuctionsService {
   }
 
   async remove(id: string, userId: string, userRole: string): Promise<void> {
-    // BUG-02: Use internal to avoid viewCount side effect on delete
-    const auction = await this.findOneInternal(id);
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    if (auction.creator.id !== userId && userRole !== 'admin') {
-      throw new ForbiddenException('You can only delete your own auctions');
-    }
+    let imagesToDelete: string[] = [];
+    let endTimeMs: number | null = null;
 
-    if (userRole !== 'admin') {
-      if (auction.status === AuctionStatus.SOLD) {
-        throw new BadRequestException('Cannot delete an auction that has already been sold');
+    try {
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator'],
+      });
+
+      if (!auction) {
+        throw new NotFoundException(`Auction with id "${id}" not found`);
       }
 
-      const bidsCount = await this.dataSource
-        .getRepository(Bid)
-        .count({ where: { auction: { id } } });
-      if (bidsCount > 0) {
-        throw new BadRequestException(
-          'Cannot delete an auction that already has bids placed. Please contact an admin if cancellation is needed.',
-        );
+      if (auction.creator.id !== userId && userRole !== 'admin') {
+        throw new ForbiddenException('You can only delete your own auctions');
       }
+
+      if (userRole !== 'admin') {
+        if (auction.status === AuctionStatus.SOLD) {
+          throw new BadRequestException('Cannot delete an auction that has already been sold');
+        }
+
+        // Lock held on auctions row prevents concurrent placeBid from racing with this check
+        const bidsCount = await queryRunner.manager.count(Bid, { where: { auction: { id } } });
+        if (bidsCount > 0) {
+          throw new BadRequestException(
+            'Cannot delete an auction that already has bids placed. Please contact an admin if cancellation is needed.',
+          );
+        }
+      }
+
+      imagesToDelete = Array.isArray(auction.images) ? [...auction.images] : [];
+      endTimeMs = auction.endTime ? new Date(auction.endTime).getTime() : null;
+
+      await queryRunner.manager.remove(Auction, auction);
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
     }
 
-    const imagesToDelete = Array.isArray(auction.images) ? [...auction.images] : [];
-
-    await this.auctionsQueue
-      .remove(`auction-${id}-${new Date(auction.endTime).getTime()}`)
-      .catch(() => null);
+    // Clean up scheduled jobs and images only after DB commit succeeds
+    if (endTimeMs !== null) {
+      await this.auctionsQueue.remove(`auction-${id}-${endTimeMs}`).catch(() => null);
+    }
     await this.auctionsQueue.remove(`auction-${id}`).catch(() => null);
     await this.auctionsQueue.remove(`activate-auction-${id}`).catch(() => null);
-    await this.auctionsRepository.remove(auction);
 
     if (imagesToDelete.length > 0 && this.cloudinaryService) {
       await Promise.all(

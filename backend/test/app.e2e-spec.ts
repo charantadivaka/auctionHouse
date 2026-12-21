@@ -23,7 +23,9 @@ describe('API Pipeline & Guards (E2E)', () => {
     findAll: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, limit: 12, totalPages: 0 }),
     findOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
     create: jest.fn(),
+    remove: jest.fn().mockResolvedValue(undefined),
   };
+  const auctionsGatewayServerMock = { to: jest.fn().mockReturnThis(), emit: jest.fn() };
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -32,7 +34,7 @@ describe('API Pipeline & Guards (E2E)', () => {
         { provide: DataSource, useValue: dataSourceMock },
         { provide: getQueueToken('auctions'), useValue: queueMock },
         { provide: AuctionsService, useValue: auctionsServiceMock },
-        { provide: AuctionsGateway, useValue: { server: { to: jest.fn().mockReturnThis(), emit: jest.fn() } } },
+        { provide: AuctionsGateway, useValue: { server: auctionsGatewayServerMock } },
         { provide: AdminService, useValue: { getStats: jest.fn().mockResolvedValue({ totalUsers: 1 }) } },
       ],
     })
@@ -87,5 +89,20 @@ describe('API Pipeline & Guards (E2E)', () => {
       .set('Authorization', 'Bearer mock')
       .set('x-test-role', 'admin')
       .expect(200);
+  });
+
+  it('DELETE /auctions/:id emits auctionEnded to room after deleting', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    await request(app.getHttpServer())
+      .delete(`/auctions/${auctionId}`)
+      .set('Authorization', 'Bearer mock')
+      .expect(200);
+
+    expect(auctionsServiceMock.remove).toHaveBeenCalledWith(auctionId, 'user-1', UserRole.USER);
+    expect(auctionsGatewayServerMock.to).toHaveBeenCalledWith(`auction-${auctionId}`);
+    expect(auctionsGatewayServerMock.emit).toHaveBeenCalledWith('auctionEnded', {
+      id: auctionId,
+      status: 'cancelled',
+    });
   });
 });
