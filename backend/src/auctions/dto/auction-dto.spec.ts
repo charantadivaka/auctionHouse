@@ -101,4 +101,24 @@ describe('Auction DTOs (image URL and field bounds validation)', () => {
       expect.arrayContaining(['minPrice', 'maxPrice']),
     );
   });
+
+  it('transforms blank optional strings to null in UpdateAuctionDto and rejects invalid non-null values', async () => {
+    const cleared = plainToInstance(UpdateAuctionDto, {
+      categoryId: '  ',
+      location: '',
+      shippingInfo: '   ',
+      videoUrl: '',
+    });
+    expect(await validate(cleared)).toHaveLength(0);
+    expect(cleared.categoryId).toBeNull();
+    expect(cleared.location).toBeNull();
+    expect(cleared.shippingInfo).toBeNull();
+    expect(cleared.videoUrl).toBeNull();
+
+    const invalidVideo = plainToInstance(UpdateAuctionDto, {
+      videoUrl: 'https://evil.example.com/video.mp4',
+    });
+    const videoErrors = await validate(invalidVideo);
+    expect(videoErrors.map((e) => e.property)).toContain('videoUrl');
+  });
 });

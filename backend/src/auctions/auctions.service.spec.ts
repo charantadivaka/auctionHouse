@@ -1067,6 +1067,38 @@ describe('AuctionsService', () => {
       expect(result.categoryId).toBe('cat-new');
     });
 
+    it('clears category, location, shippingInfo, and videoUrl when set to null on bidless auction', async () => {
+      const auction = makeAuction({
+        category: { id: 'cat-old', name: 'Old' } as any,
+        categoryId: 'cat-old',
+        location: 'NYC',
+        shippingInfo: 'FedEx',
+        videoUrl: 'https://youtube.com/watch?v=dQw4w9WgXcQ',
+      });
+      const qr = setupUpdateQr(auction, { bidsCount: 0 });
+
+      const result = await service.update(
+        'auction-1',
+        { categoryId: null, location: null, shippingInfo: null, videoUrl: null },
+        'seller-1',
+      );
+
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        Auction,
+        expect.objectContaining({
+          category: null,
+          categoryId: null,
+          location: null,
+          shippingInfo: null,
+          videoUrl: null,
+        }),
+      );
+      expect(result.categoryId).toBeNull();
+      expect(result.location).toBeNull();
+      expect(result.shippingInfo).toBeNull();
+      expect(result.videoUrl).toBeNull();
+    });
+
     it('rejects shortening endTime on a timed auction once bids exist', async () => {
       const futureEnd = new Date(Date.now() + 3600_000);
       const shorterFutureEnd = new Date(Date.now() + 60_000);

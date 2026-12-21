@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsString,
   IsNumber,
@@ -16,6 +17,12 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { AuctionCondition } from '../auction.entity';
+
+const toNullableTrimmedString = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed === '' ? null : trimmed;
+};
 
 export class UpdateAuctionDto {
   @IsString()
@@ -41,9 +48,11 @@ export class UpdateAuctionDto {
   @IsOptional()
   images?: string[];
 
-  @IsUUID()
   @IsOptional()
-  categoryId?: string;
+  @Transform(toNullableTrimmedString)
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsUUID()
+  categoryId?: string | null;
 
   @IsEnum(AuctionCondition)
   @IsOptional()
@@ -66,20 +75,26 @@ export class UpdateAuctionDto {
   @IsOptional()
   endTime?: string;
 
+  @IsOptional()
+  @Transform(toNullableTrimmedString)
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString()
   @MaxLength(120)
-  @IsOptional()
-  location?: string;
+  location?: string | null;
 
+  @IsOptional()
+  @Transform(toNullableTrimmedString)
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString()
   @MaxLength(500)
-  @IsOptional()
-  shippingInfo?: string;
+  shippingInfo?: string | null;
 
   @IsOptional()
+  @Transform(toNullableTrimmedString)
+  @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsUrl({ protocols: ['https'], require_protocol: true })
   @Matches(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|vimeo\.com|player\.vimeo\.com)\//i, {
     message: 'Video URL must be a valid YouTube or Vimeo HTTPS link',
   })
-  videoUrl?: string;
+  videoUrl?: string | null;
 }

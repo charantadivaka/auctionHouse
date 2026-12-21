@@ -422,15 +422,20 @@ export class AuctionsService {
         auction.endTime = validatedEndTime;
       }
 
-      if (updateDto.categoryId) {
-        const resolvedCategory = await queryRunner.manager.findOneBy(Category, {
-          id: updateDto.categoryId,
-        });
-        if (!resolvedCategory) {
-          throw new NotFoundException('Category not found');
+      if (updateDto.categoryId !== undefined) {
+        if (updateDto.categoryId === null) {
+          auction.category = null as any;
+          auction.categoryId = null;
+        } else {
+          const resolvedCategory = await queryRunner.manager.findOneBy(Category, {
+            id: updateDto.categoryId,
+          });
+          if (!resolvedCategory) {
+            throw new NotFoundException('Category not found');
+          }
+          auction.category = resolvedCategory;
+          auction.categoryId = updateDto.categoryId;
         }
-        auction.category = resolvedCategory;
-        auction.categoryId = updateDto.categoryId;
       }
 
       saved = await queryRunner.manager.save(Auction, auction);

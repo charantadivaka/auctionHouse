@@ -139,9 +139,9 @@ export default function EditAuction() {
           }
         : {
             ...form,
-            categoryId: form.categoryId ? form.categoryId : undefined,
-            location: form.location ? form.location : undefined,
-            shippingInfo: form.shippingInfo ? form.shippingInfo : undefined,
+            categoryId: form.categoryId ? form.categoryId : null,
+            location: form.location.trim() ? form.location.trim() : null,
+            shippingInfo: form.shippingInfo.trim() ? form.shippingInfo.trim() : null,
             minBidIncrement: form.minBidIncrement ? Number(form.minBidIncrement) : undefined,
             reservePrice: form.reservePrice ? Number(form.reservePrice) : null,
             endTime:
@@ -149,7 +149,7 @@ export default function EditAuction() {
                 ? new Date(form.endTime).toISOString()
                 : undefined,
             images: imageUrls.filter(u => u.trim() !== ''),
-            videoUrl: form.videoUrl || undefined,
+            videoUrl: form.videoUrl.trim() ? form.videoUrl.trim() : null,
           };
 
       await api.patch(`/auctions/${id}`, payload);
