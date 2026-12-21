@@ -281,139 +281,162 @@ export class AuctionsService {
   }
 
   async update(id: string, updateDto: UpdateAuctionDto, userId: string): Promise<Auction> {
-    // BUG-09: Use findOneInternal so update doesn't inflate viewCount
-    const auction = await this.findOneInternal(id);
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    if (auction.creator.id !== userId) {
-      throw new ForbiddenException('You can only edit your own auctions');
-    }
-
-    if (auction.status !== AuctionStatus.PENDING && auction.status !== AuctionStatus.ACTIVE) {
-      throw new BadRequestException('Cannot edit an auction that has ended');
-    }
-
-    // BUG FIX: Block changing reservePrice and minBidIncrement if bids exist
-    const bidsCount = await this.dataSource
-      .getRepository(Bid)
-      .count({ where: { auction: { id } } });
-    if (bidsCount > 0) {
-      if (updateDto.reservePrice !== undefined) {
-        const prevReserve =
-          auction.reservePrice !== null && auction.reservePrice !== undefined
-            ? this.toCents(auction.reservePrice)
-            : null;
-        const nextReserve =
-          updateDto.reservePrice !== null ? this.toCents(updateDto.reservePrice) : null;
-        if (prevReserve !== nextReserve) {
-          throw new BadRequestException('Cannot change reserve price after bids have been placed');
-        }
-      }
-      if (
-        updateDto.minBidIncrement !== undefined &&
-        this.toCents(updateDto.minBidIncrement) !== this.toCents(auction.minBidIncrement)
-      ) {
-        throw new BadRequestException(
-          'Cannot change minimum bid increment after bids have been placed',
-        );
-      }
-      const imagesChanged =
-        updateDto.images !== undefined &&
-        JSON.stringify(updateDto.images) !== JSON.stringify(auction.images || []);
-      const categoryChanged =
-        updateDto.categoryId !== undefined &&
-        updateDto.categoryId !== (auction.category?.id ?? auction.categoryId);
-      if (
-        (updateDto.title !== undefined && updateDto.title !== auction.title) ||
-        (updateDto.description !== undefined && updateDto.description !== auction.description) ||
-        imagesChanged ||
-        (updateDto.condition !== undefined && updateDto.condition !== auction.condition) ||
-        (updateDto.location !== undefined && updateDto.location !== auction.location) ||
-        (updateDto.shippingInfo !== undefined && updateDto.shippingInfo !== auction.shippingInfo) ||
-        (updateDto.videoUrl !== undefined && updateDto.videoUrl !== auction.videoUrl) ||
-        categoryChanged
-      ) {
-        throw new BadRequestException('Cannot modify listing details after bids have been placed');
-      }
-    }
-
-    const prevImages = Array.isArray(auction.images) ? [...auction.images] : [];
-    const prevEndTimeMs = new Date(auction.endTime).getTime();
-
+    let saved: Auction;
+    let prevImages: string[] = [];
+    let prevEndTimeMs = 0;
     let endTimeChanged = false;
-    let validatedEndTime: Date | undefined;
 
-    if (updateDto.endTime) {
-      const newEndTime = new Date(updateDto.endTime);
-      if (isNaN(newEndTime.getTime())) {
-        throw new BadRequestException('Invalid endTime date format');
+    try {
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator', 'category'],
+      });
+
+      if (!auction) {
+        throw new NotFoundException(`Auction with id "${id}" not found`);
       }
-      const startTimeDate = new Date(auction.startTime);
-      if (newEndTime <= startTimeDate) {
-        throw new BadRequestException('End time must be after start time');
+
+      if (auction.creator.id !== userId) {
+        throw new ForbiddenException('You can only edit your own auctions');
       }
-      if (newEndTime.getTime() - startTimeDate.getTime() > MAX_AUCTION_DURATION_MS) {
-        throw new BadRequestException('Auction duration cannot exceed 365 days');
+
+      if (auction.status !== AuctionStatus.PENDING && auction.status !== AuctionStatus.ACTIVE) {
+        throw new BadRequestException('Cannot edit an auction that has ended');
       }
-      if (newEndTime.getTime() !== prevEndTimeMs) {
-        if (bidsCount > 0) {
-          if (auction.auctionType === AuctionType.MANUAL) {
+
+      // Lock held on auctions row prevents concurrent placeBid/endAuction from racing with this check
+      const bidsCount = await queryRunner.manager.count(Bid, { where: { auction: { id } } });
+      if (bidsCount > 0) {
+        if (updateDto.reservePrice !== undefined) {
+          const prevReserve =
+            auction.reservePrice !== null && auction.reservePrice !== undefined
+              ? this.toCents(auction.reservePrice)
+              : null;
+          const nextReserve =
+            updateDto.reservePrice !== null ? this.toCents(updateDto.reservePrice) : null;
+          if (prevReserve !== nextReserve) {
             throw new BadRequestException(
-              'Cannot change end time on a manual auction after bids have been placed',
+              'Cannot change reserve price after bids have been placed',
             );
-          }
-          if (newEndTime.getTime() <= Date.now()) {
-            throw new BadRequestException(
-              'Cannot set end time to the past when bids already exist',
-            );
-          }
-          if (newEndTime.getTime() < prevEndTimeMs) {
-            throw new BadRequestException('Cannot shorten end time after bids have been placed');
           }
         }
-        endTimeChanged = true;
-        validatedEndTime = newEndTime;
+        if (
+          updateDto.minBidIncrement !== undefined &&
+          this.toCents(updateDto.minBidIncrement) !== this.toCents(auction.minBidIncrement)
+        ) {
+          throw new BadRequestException(
+            'Cannot change minimum bid increment after bids have been placed',
+          );
+        }
+        const imagesChanged =
+          updateDto.images !== undefined &&
+          JSON.stringify(updateDto.images) !== JSON.stringify(auction.images || []);
+        const categoryChanged =
+          updateDto.categoryId !== undefined &&
+          updateDto.categoryId !== (auction.category?.id ?? auction.categoryId);
+        if (
+          (updateDto.title !== undefined && updateDto.title !== auction.title) ||
+          (updateDto.description !== undefined && updateDto.description !== auction.description) ||
+          imagesChanged ||
+          (updateDto.condition !== undefined && updateDto.condition !== auction.condition) ||
+          (updateDto.location !== undefined && updateDto.location !== auction.location) ||
+          (updateDto.shippingInfo !== undefined &&
+            updateDto.shippingInfo !== auction.shippingInfo) ||
+          (updateDto.videoUrl !== undefined && updateDto.videoUrl !== auction.videoUrl) ||
+          categoryChanged
+        ) {
+          throw new BadRequestException(
+            'Cannot modify listing details after bids have been placed',
+          );
+        }
       }
-    }
 
-    // BUG-09: Only apply safe, whitelisted fields — never allow currentPrice/status/winnerId
-    const safeFields: (keyof UpdateAuctionDto)[] = [
-      'title',
-      'description',
-      'images',
-      'condition',
-      'minBidIncrement',
-      'reservePrice',
-      'location',
-      'shippingInfo',
-      'videoUrl',
-    ];
-    for (const field of safeFields) {
-      if (updateDto[field] !== undefined) {
-        (auction as any)[field] = updateDto[field];
+      prevImages = Array.isArray(auction.images) ? [...auction.images] : [];
+      prevEndTimeMs = new Date(auction.endTime).getTime();
+
+      let validatedEndTime: Date | undefined;
+
+      if (updateDto.endTime) {
+        const newEndTime = new Date(updateDto.endTime);
+        if (isNaN(newEndTime.getTime())) {
+          throw new BadRequestException('Invalid endTime date format');
+        }
+        const startTimeDate = new Date(auction.startTime);
+        if (newEndTime <= startTimeDate) {
+          throw new BadRequestException('End time must be after start time');
+        }
+        if (newEndTime.getTime() - startTimeDate.getTime() > MAX_AUCTION_DURATION_MS) {
+          throw new BadRequestException('Auction duration cannot exceed 365 days');
+        }
+        if (newEndTime.getTime() !== prevEndTimeMs) {
+          if (bidsCount > 0) {
+            if (auction.auctionType === AuctionType.MANUAL) {
+              throw new BadRequestException(
+                'Cannot change end time on a manual auction after bids have been placed',
+              );
+            }
+            if (newEndTime.getTime() <= Date.now()) {
+              throw new BadRequestException(
+                'Cannot set end time to the past when bids already exist',
+              );
+            }
+            if (newEndTime.getTime() < prevEndTimeMs) {
+              throw new BadRequestException('Cannot shorten end time after bids have been placed');
+            }
+          }
+          endTimeChanged = true;
+          validatedEndTime = newEndTime;
+        }
       }
-    }
-    if (updateDto.reservePrice === null && bidsCount === 0) {
-      auction.reservePrice = null;
-    }
-    if (validatedEndTime) {
-      auction.endTime = validatedEndTime;
-    }
 
-    if (updateDto.categoryId) {
-      let resolvedCategory: Category | null = null;
-      if (typeof this.dataSource?.getRepository === 'function') {
-        resolvedCategory = await this.dataSource
-          .getRepository(Category)
-          .findOneBy({ id: updateDto.categoryId });
+      // BUG-09: Only apply safe, whitelisted fields — never allow currentPrice/status/winnerId
+      const safeFields: (keyof UpdateAuctionDto)[] = [
+        'title',
+        'description',
+        'images',
+        'condition',
+        'minBidIncrement',
+        'reservePrice',
+        'location',
+        'shippingInfo',
+        'videoUrl',
+      ];
+      for (const field of safeFields) {
+        if (updateDto[field] !== undefined) {
+          (auction as any)[field] = updateDto[field];
+        }
+      }
+      if (updateDto.reservePrice === null && bidsCount === 0) {
+        auction.reservePrice = null;
+      }
+      if (validatedEndTime) {
+        auction.endTime = validatedEndTime;
+      }
+
+      if (updateDto.categoryId) {
+        const resolvedCategory = await queryRunner.manager.findOneBy(Category, {
+          id: updateDto.categoryId,
+        });
         if (!resolvedCategory) {
           throw new NotFoundException('Category not found');
         }
+        auction.category = resolvedCategory;
+        auction.categoryId = updateDto.categoryId;
       }
-      auction.category = (resolvedCategory ?? { id: updateDto.categoryId }) as any;
-      auction.categoryId = updateDto.categoryId;
-    }
 
-    const saved = await this.auctionsRepository.save(auction);
+      saved = await queryRunner.manager.save(Auction, auction);
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
 
     if (updateDto.images !== undefined && this.cloudinaryService) {
       const nextSet = new Set(Array.isArray(saved.images) ? saved.images : []);
@@ -423,7 +446,7 @@ export class AuctionsService {
       );
     }
 
-    // BUG FIX: Reschedule BullMQ job if endTime changed
+    // Reschedule BullMQ job only after DB commit succeeds
     if (
       endTimeChanged &&
       saved.auctionType !== AuctionType.MANUAL &&

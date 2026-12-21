@@ -464,16 +464,27 @@ describe('AuctionsService', () => {
 
     it('should block modifying listing title/description after bids exist', async () => {
       const auction = makeAuction({ title: 'Rolex Watch', description: 'Authentic watch' });
-      repo.findOne.mockResolvedValue(auction);
-      dataSource.getRepository.mockReturnValueOnce({
-        count: jest.fn().mockResolvedValue(2),
-        findOneBy: jest.fn(),
-        increment: jest.fn(),
-      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn().mockResolvedValueOnce(2),
+          findOneBy: jest.fn(),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
 
       await expect(
         service.update('auction-1', { title: 'Brick Instead' }, 'seller-1'),
       ).rejects.toThrow(BadRequestException);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
     });
 
     it('should emit NEW_BID notification to seller on valid bid', async () => {
@@ -744,11 +755,24 @@ describe('AuctionsService', () => {
       const auction = makeAuction({
         images: ['https://example.com/keep.jpg', 'https://example.com/remove.jpg'],
       });
-      repo.findOne.mockResolvedValueOnce(auction);
-      repo.save.mockResolvedValueOnce({
-        ...auction,
-        images: ['https://example.com/keep.jpg', 'https://example.com/new.jpg'],
-      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn().mockResolvedValueOnce(0),
+          findOneBy: jest.fn(),
+          save: jest.fn().mockResolvedValueOnce({
+            ...auction,
+            images: ['https://example.com/keep.jpg', 'https://example.com/new.jpg'],
+          }),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
 
       await service.update(
         'auction-1',
@@ -756,6 +780,7 @@ describe('AuctionsService', () => {
         'seller-1',
       );
 
+      expect(qr.commitTransaction).toHaveBeenCalled();
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledTimes(1);
       expect(cloudinaryService.deleteImageByUrl).toHaveBeenCalledWith(
         'https://example.com/remove.jpg',
@@ -801,30 +826,106 @@ describe('AuctionsService', () => {
     });
   });
 
-  describe('update() category sync and post-bid endTime guards', () => {
+  describe('update() category sync, row locking, and post-bid endTime guards', () => {
+    const setupUpdateQr = (
+      auction: Auction | null,
+      options: { bidsCount?: number; category?: any } = {},
+    ) => {
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction),
+          count: jest.fn().mockResolvedValueOnce(options.bidsCount ?? 0),
+          findOneBy: jest.fn().mockResolvedValueOnce(options.category ?? null),
+          save: jest.fn().mockImplementation(async (_e, entity) => entity),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      return qr;
+    };
+
+    it('acquires pessimistic_write lock on auctions row and commits on valid update', async () => {
+      const auction = makeAuction();
+      const qr = setupUpdateQr(auction);
+
+      const result = await service.update('auction-1', { title: 'Updated Title' }, 'seller-1');
+
+      expect(qr.manager.findOne).toHaveBeenCalledWith(
+        Auction,
+        expect.objectContaining({
+          where: { id: 'auction-1' },
+          lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        }),
+      );
+      expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(qr.rollbackTransaction).not.toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
+      expect(result.title).toBe('Updated Title');
+    });
+
+    it('rolls back transaction and skips image/queue side effects when update is rejected', async () => {
+      const auction = makeAuction({
+        creator: { id: 'seller-1', name: 'Seller' } as any,
+        images: ['https://example.com/keep.jpg', 'https://example.com/remove.jpg'],
+      });
+      const qr = setupUpdateQr(auction, { bidsCount: 1 });
+
+      await expect(
+        service.update('auction-1', { images: ['https://example.com/keep.jpg'] }, 'seller-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.commitTransaction).not.toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
+      expect(cloudinaryService.deleteImageByUrl).not.toHaveBeenCalled();
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('commits transaction before calling endAuction when endTime is moved into the past', async () => {
+      const startTime = new Date(Date.now() - 3600_000);
+      const pastEnd = new Date(Date.now() - 5000);
+      const auction = makeAuction({
+        startTime,
+        endTime: new Date(Date.now() + 3600_000),
+      });
+      const qr = setupUpdateQr(auction, { bidsCount: 0 });
+      const callOrder: string[] = [];
+      qr.commitTransaction.mockImplementation(() => {
+        callOrder.push('commit');
+      });
+      const endSpy = jest.spyOn(service, 'endAuction').mockImplementation(async () => {
+        callOrder.push('endAuction');
+        return { ...auction, status: AuctionStatus.CANCELLED } as any;
+      });
+
+      const result = await service.update(
+        'auction-1',
+        { endTime: pastEnd.toISOString() },
+        'seller-1',
+      );
+
+      expect(endSpy).toHaveBeenCalledWith('auction-1', { force: true });
+      expect(callOrder).toEqual(['commit', 'endAuction']);
+      expect(result.status).toBe(AuctionStatus.CANCELLED);
+    });
+
     it('syncs both category relation and categoryId when categoryId is updated', async () => {
       const auction = makeAuction({
         category: { id: 'cat-old', name: 'Old' } as any,
         categoryId: 'cat-old',
       });
       const newCategory = { id: 'cat-new', name: 'Watches' };
-      repo.findOne.mockResolvedValueOnce(auction);
-      dataSource.getRepository
-        .mockReturnValueOnce({
-          count: jest.fn().mockResolvedValue(0),
-          findOneBy: jest.fn(),
-          increment: jest.fn(),
-        })
-        .mockReturnValueOnce({
-          count: jest.fn(),
-          findOneBy: jest.fn().mockResolvedValueOnce(newCategory),
-          increment: jest.fn(),
-        });
-      repo.save.mockImplementationOnce(async (entity) => entity);
+      const qr = setupUpdateQr(auction, { bidsCount: 0, category: newCategory });
 
       const result = await service.update('auction-1', { categoryId: 'cat-new' }, 'seller-1');
 
-      expect(repo.save).toHaveBeenCalledWith(
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        Auction,
         expect.objectContaining({
           category: newCategory,
           categoryId: 'cat-new',
@@ -840,16 +941,12 @@ describe('AuctionsService', () => {
         auctionType: AuctionType.TIMED,
         endTime: futureEnd,
       });
-      repo.findOne.mockResolvedValueOnce(auction);
-      dataSource.getRepository.mockReturnValueOnce({
-        count: jest.fn().mockResolvedValue(1),
-        findOneBy: jest.fn(),
-        increment: jest.fn(),
-      });
+      const qr = setupUpdateQr(auction, { bidsCount: 1 });
 
       await expect(
         service.update('auction-1', { endTime: shorterFutureEnd.toISOString() }, 'seller-1'),
       ).rejects.toThrow(BadRequestException);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
     });
 
     it('rejects modifying endTime on a manual auction once bids exist', async () => {
@@ -858,16 +955,12 @@ describe('AuctionsService', () => {
         endTime: new Date(Date.now() + 3600_000),
       });
       const extendedEnd = new Date(Date.now() + 7200_000);
-      repo.findOne.mockResolvedValueOnce(auction);
-      dataSource.getRepository.mockReturnValueOnce({
-        count: jest.fn().mockResolvedValue(1),
-        findOneBy: jest.fn(),
-        increment: jest.fn(),
-      });
+      const qr = setupUpdateQr(auction, { bidsCount: 1 });
 
       await expect(
         service.update('auction-1', { endTime: extendedEnd.toISOString() }, 'seller-1'),
       ).rejects.toThrow(BadRequestException);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
     });
 
     it('allows extending endTime on a timed auction when bids exist and reschedules job', async () => {
@@ -877,16 +970,11 @@ describe('AuctionsService', () => {
         auctionType: AuctionType.TIMED,
         endTime: prevEnd,
       });
-      repo.findOne.mockResolvedValueOnce(auction);
-      dataSource.getRepository.mockReturnValueOnce({
-        count: jest.fn().mockResolvedValue(2),
-        findOneBy: jest.fn(),
-        increment: jest.fn(),
-      });
-      repo.save.mockImplementationOnce(async (entity) => entity);
+      const qr = setupUpdateQr(auction, { bidsCount: 2 });
 
       await service.update('auction-1', { endTime: extendedEnd.toISOString() }, 'seller-1');
 
+      expect(qr.commitTransaction).toHaveBeenCalled();
       expect(queue.remove).toHaveBeenCalledWith(`auction-auction-1-${prevEnd.getTime()}`);
       expect(queue.add).toHaveBeenCalledWith(
         'endAuction',
