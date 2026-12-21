@@ -11,23 +11,6 @@ const parseOrigin = (rawUrl) => {
   }
 };
 
-const parseRemotePattern = (rawUrl) => {
-  if (!rawUrl || typeof rawUrl !== 'string') return null;
-  try {
-    const parsed = new URL(rawUrl);
-    const protocol = parsed.protocol.replace(':', '');
-    if (protocol !== 'http' && protocol !== 'https') return null;
-    return {
-      protocol,
-      hostname: parsed.hostname,
-      ...(parsed.port ? { port: parsed.port } : {}),
-      pathname: '/uploads/**',
-    };
-  } catch {
-    return null;
-  }
-};
-
 const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || apiUrl;
 const apiOrigin = parseOrigin(apiUrl) || 'http://localhost:3001';
@@ -108,8 +91,6 @@ const securityHeaders = [
   },
 ];
 
-const apiRemotePattern = parseRemotePattern(apiUrl);
-
 const nextConfig = {
   output: 'standalone',
   outputFileTracingRoot: path.join(__dirname),
@@ -139,16 +120,13 @@ const nextConfig = {
 
   images: {
     remotePatterns: [
-      ...(apiRemotePattern ? [apiRemotePattern] : []),
       {
-        protocol: 'http',
-        hostname: 'localhost',
-        port: '3001',
-        pathname: '/uploads/**',
+        protocol: 'https',
+        hostname: 'res.cloudinary.com',
       },
       {
         protocol: 'https',
-        hostname: '**',
+        hostname: 'ui-avatars.com',
       },
     ],
   },

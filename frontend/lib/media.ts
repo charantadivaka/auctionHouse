@@ -1,11 +1,4 @@
-const getApiOrigin = (): string => {
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-  try {
-    return new URL(baseUrl).origin;
-  } catch {
-    return 'http://localhost:3001';
-  }
-};
+const OPTIMIZED_IMAGE_HOSTS = new Set(['res.cloudinary.com', 'ui-avatars.com']);
 
 export const getImageUrl = (path?: string | null): string => {
   if (!path) return '';
@@ -22,9 +15,11 @@ export const getImageUrl = (path?: string | null): string => {
 
 export const isNextImageSafe = (url?: string | null): boolean => {
   if (!url) return false;
-  if (url.startsWith('https://')) return true;
-  if (url.startsWith('http://localhost:3001/uploads/')) return true;
-  const apiOrigin = getApiOrigin();
-  if (url.startsWith(`${apiOrigin}/uploads/`)) return true;
-  return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    return OPTIMIZED_IMAGE_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 };
