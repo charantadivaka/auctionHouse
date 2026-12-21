@@ -17,7 +17,12 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../users/user.entity';
 import { Auction } from './auction.entity';
-import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
+import {
+  extractWsToken,
+  isWsTokenExpired,
+  verifyWsAccessToken,
+  WS_USER_BANNED_KEY_PREFIX,
+} from '../common/utils/ws-auth.util';
 import {
   checkWsRateLimit,
   cleanupWsRateLimit,
@@ -61,7 +66,11 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
         client.emit('authError', { message: 'Account is inactive or unverified' });
         return;
       }
-      client.data.user = { sub: user.id, role: user.role };
+      client.data.user = {
+        sub: user.id,
+        role: user.role,
+        ...(typeof payload.exp === 'number' ? { exp: payload.exp } : {}),
+      };
     } catch {
       client.emit('authError', { message: 'Invalid or expired token' });
     }
@@ -106,6 +115,23 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   ) {
     if (!client.data.user) {
       client.emit('bidError', { message: 'You must be logged in to bid' });
+      return;
+    }
+
+    if (isWsTokenExpired(client.data.user)) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Session expired. Please reconnect.' });
+      return;
+    }
+
+    if (
+      typeof this.redis?.get === 'function' &&
+      (await this.redis
+        .get(`${WS_USER_BANNED_KEY_PREFIX}${client.data.user.sub}`)
+        .catch(() => null)) === '1'
+    ) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Account is inactive or suspended' });
       return;
     }
 

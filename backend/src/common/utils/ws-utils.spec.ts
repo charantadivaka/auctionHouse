@@ -1,7 +1,12 @@
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Socket } from 'socket.io';
-import { extractWsToken, verifyWsAccessToken } from './ws-auth.util';
+import {
+  extractWsToken,
+  isWsTokenExpired,
+  isWsUserActive,
+  verifyWsAccessToken,
+} from './ws-auth.util';
 import { checkWsRateLimit, cleanupWsRateLimit, LocalRateEntry } from './ws-rate-limit.util';
 
 describe('ws-auth.util & ws-rate-limit.util', () => {
@@ -38,6 +43,25 @@ describe('ws-auth.util & ws-rate-limit.util', () => {
       sub: 'u1',
       type: 'access',
     });
+
+    expect(isWsTokenExpired({ exp: Math.floor(Date.now() / 1000) - 5 })).toBe(true);
+    expect(isWsTokenExpired({ exp: Math.floor(Date.now() / 1000) + 60 })).toBe(false);
+    expect(isWsTokenExpired({})).toBe(false);
+  });
+
+  it('isWsUserActive blocks users marked banned in Redis or inactive in DB', async () => {
+    const usersRepo = { findOne: jest.fn() } as any;
+    const redisBanned = { get: jest.fn().mockResolvedValue('1') } as any;
+
+    expect(await isWsUserActive('u1', usersRepo, redisBanned)).toBe(false);
+    expect(usersRepo.findOne).not.toHaveBeenCalled();
+
+    const redisClear = { get: jest.fn().mockResolvedValue(null) } as any;
+    usersRepo.findOne.mockResolvedValueOnce({ id: 'u1', isActive: false, isEmailVerified: true });
+    expect(await isWsUserActive('u1', usersRepo, redisClear)).toBe(false);
+
+    usersRepo.findOne.mockResolvedValueOnce({ id: 'u1', isActive: true, isEmailVerified: true });
+    expect(await isWsUserActive('u1', usersRepo, redisClear)).toBe(true);
   });
 
   it('checkWsRateLimit falls back to in-memory map if Redis fails or is absent', async () => {

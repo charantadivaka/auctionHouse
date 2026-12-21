@@ -3,7 +3,10 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Inject,
+  Optional,
 } from '@nestjs/common';
+import type { Redis } from 'ioredis';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, ILike, IsNull } from 'typeorm';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -17,6 +20,7 @@ import { NotificationType } from '../notifications/notification.entity';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
 import { sanitizeAuction } from '../common/utils/auction-sanitizer.util';
 import { escapeLikePattern } from '../common/utils/sql.util';
+import { WS_USER_BANNED_KEY_PREFIX } from '../common/utils/ws-auth.util';
 
 @Injectable()
 export class AdminService {
@@ -31,6 +35,7 @@ export class AdminService {
     private notificationsService: NotificationsService,
     private notificationsGateway: NotificationsGateway,
     private auctionsGateway: AuctionsGateway,
+    @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
   ) {}
 
   async getStats() {
@@ -114,6 +119,16 @@ export class AdminService {
           .getRepository(RefreshToken)
           .update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
       }
+      if (this.redis) {
+        await this.redis
+          .set(`${WS_USER_BANNED_KEY_PREFIX}${user.id}`, '1', 'EX', 86400)
+          .catch(() => null);
+      }
+      (this.notificationsGateway?.server as any)
+        ?.in?.(`user-${user.id}`)
+        ?.disconnectSockets?.(true);
+    } else if (this.redis) {
+      await this.redis.del(`${WS_USER_BANNED_KEY_PREFIX}${user.id}`).catch(() => null);
     }
     await this.usersRepository.save(user);
 

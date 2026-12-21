@@ -17,7 +17,12 @@ import { ConfigService } from '@nestjs/config';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
 import { Auction } from '../auctions/auction.entity';
-import { extractWsToken, verifyWsAccessToken } from '../common/utils/ws-auth.util';
+import {
+  extractWsToken,
+  isWsTokenExpired,
+  isWsUserActive,
+  verifyWsAccessToken,
+} from '../common/utils/ws-auth.util';
 import {
   checkWsRateLimit,
   cleanupWsRateLimit,
@@ -68,6 +73,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         sub: user.id,
         name: user.name,
         avatarUrl: user.avatarUrl ?? null,
+        ...(typeof payload.exp === 'number' ? { exp: payload.exp } : {}),
       };
 
       // Track online status without broadcasting globally across unrelated users
@@ -109,10 +115,28 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return (this.onlineUsers.get(userId)?.size ?? 0) > 0;
   }
 
+  private async ensureActiveSession(client: Socket, errorEvent = 'chatError'): Promise<boolean> {
+    if (!client.data.user) {
+      client.emit(errorEvent, { message: 'Must be logged in to view chat' });
+      return false;
+    }
+    if (isWsTokenExpired(client.data.user)) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Session expired. Please reconnect.' });
+      return false;
+    }
+    const active = await isWsUserActive(client.data.user.sub, this.usersRepository, this.redis);
+    if (!active) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Account is inactive or suspended' });
+      return false;
+    }
+    return true;
+  }
+
   @SubscribeMessage('joinChatRoom')
   async handleJoin(@ConnectedSocket() client: Socket, @MessageBody() auctionId: string) {
-    if (!client.data.user) {
-      client.emit('chatError', { message: 'Must be logged in to view chat' });
+    if (!(await this.ensureActiveSession(client, 'chatError'))) {
       return;
     }
     if (typeof auctionId !== 'string' || !UUID_REGEX.test(auctionId)) {
@@ -161,6 +185,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       client.emit('chatError', { message: 'Must be logged in to chat' });
       return;
     }
+    if (!(await this.ensureActiveSession(client, 'chatError'))) {
+      return;
+    }
     if (!(await this.checkMessageRateLimit(client.data.user.sub || client.id))) {
       client.emit('chatError', { message: 'Sending messages too quickly. Please wait.' });
       return;
@@ -205,6 +232,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() data: { auctionId: string; isTyping: boolean },
   ) {
     if (!client.data.user || !data?.auctionId || !UUID_REGEX.test(data.auctionId)) return;
+    if (isWsTokenExpired(client.data.user)) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Session expired. Please reconnect.' });
+      return;
+    }
     client.to(`chat-${data.auctionId}`).emit('userTyping', {
       userId: client.data.user.sub,
       userName: client.data.user.name || 'User',

@@ -12,7 +12,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let jwtService: { verify: jest.Mock };
   let usersRepo: { findOne: jest.Mock };
   let auctionsRepo: { existsBy: jest.Mock };
-  let redis: { incr: jest.Mock; expire: jest.Mock };
+  let redis: { incr: jest.Mock; expire: jest.Mock; get: jest.Mock };
 
   const auctionsService = {
     placeBid: jest
@@ -28,6 +28,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     redis = {
       incr: jest.fn().mockResolvedValue(1),
       expire: jest.fn().mockResolvedValue(1),
+      get: jest.fn().mockResolvedValue(null),
     };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -128,5 +129,32 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     await gateway.handleJoinAuction(client, validUuid);
     expect(client.join).toHaveBeenCalledWith(`auction-${validUuid}`);
     expect(client.emit).not.toHaveBeenCalled();
+  });
+
+  it('should reject placeBid when WS token is expired or user is banned in Redis', async () => {
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    const expiredClient: any = {
+      id: 'sock-exp-1',
+      data: { user: { sub: 'u-1', exp: Math.floor(Date.now() / 1000) - 5 } },
+      emit: jest.fn(),
+    };
+    await gateway.handlePlaceBid(expiredClient, { auctionId: validUuid, amount: 150 });
+    expect(expiredClient.emit).toHaveBeenCalledWith('authError', {
+      message: 'Session expired. Please reconnect.',
+    });
+    expect(expiredClient.data.user).toBeUndefined();
+    expect(auctionsService.placeBid).not.toHaveBeenCalled();
+
+    redis.get.mockResolvedValueOnce('1');
+    const bannedClient: any = {
+      id: 'sock-ban-1',
+      data: { user: { sub: 'u-banned', exp: Math.floor(Date.now() / 1000) + 600 } },
+      emit: jest.fn(),
+    };
+    await gateway.handlePlaceBid(bannedClient, { auctionId: validUuid, amount: 150 });
+    expect(bannedClient.emit).toHaveBeenCalledWith('authError', {
+      message: 'Account is inactive or suspended',
+    });
+    expect(auctionsService.placeBid).not.toHaveBeenCalled();
   });
 });

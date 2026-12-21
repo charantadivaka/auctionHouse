@@ -88,6 +88,7 @@ describe('ChatGateway (WS auth)', () => {
 
   it('should reject joinChatRoom when auction does not exist', async () => {
     auctionsRepo.existsBy.mockResolvedValue(false);
+    usersRepo.findOne.mockResolvedValue({ id: 'u-1', isActive: true, isEmailVerified: true });
     const client: any = {
       id: 'chat-sock-3',
       data: { user: { sub: 'u-1', name: 'Alice' }, chatRooms: new Set() },
@@ -110,6 +111,7 @@ describe('ChatGateway (WS auth)', () => {
       content: 'Hello',
       sender: { id: 'u-1', name: 'Alice', avatarUrl: 'https://cdn/a.png' },
     };
+    usersRepo.findOne.mockResolvedValue({ id: 'u-1', isActive: true, isEmailVerified: true });
     chatService.saveMessage.mockResolvedValue(savedMsg);
 
     const client: any = {
@@ -125,5 +127,40 @@ describe('ChatGateway (WS auth)', () => {
       avatarUrl: 'https://cdn/a.png',
     });
     expect(gateway.server.to).toHaveBeenCalledWith(`chat-${auctionId}`);
+  });
+
+  it('should block banned users and expired sessions on sendMessage', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+
+    usersRepo.findOne.mockResolvedValueOnce({
+      id: 'u-banned',
+      isActive: false,
+      isEmailVerified: true,
+    });
+    const bannedClient: any = {
+      id: 'chat-sock-5',
+      data: { user: { sub: 'u-banned', name: 'Banned' } },
+      emit: jest.fn(),
+    };
+    await gateway.handleMessage(bannedClient, { auctionId, content: 'Hello' });
+    expect(bannedClient.emit).toHaveBeenCalledWith('authError', {
+      message: 'Account is inactive or suspended',
+    });
+    expect(bannedClient.data.user).toBeUndefined();
+    expect(chatService.saveMessage).not.toHaveBeenCalled();
+
+    const expiredClient: any = {
+      id: 'chat-sock-6',
+      data: {
+        user: { sub: 'u-1', name: 'Alice', exp: Math.floor(Date.now() / 1000) - 10 },
+      },
+      emit: jest.fn(),
+    };
+    await gateway.handleMessage(expiredClient, { auctionId, content: 'Hello' });
+    expect(expiredClient.emit).toHaveBeenCalledWith('authError', {
+      message: 'Session expired. Please reconnect.',
+    });
+    expect(expiredClient.data.user).toBeUndefined();
+    expect(chatService.saveMessage).not.toHaveBeenCalled();
   });
 });

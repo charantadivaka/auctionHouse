@@ -39,6 +39,16 @@ describe('AdminService (P1 guards)', () => {
     server: { to: jest.fn().mockReturnThis(), emit: jest.fn() },
   };
 
+  const redis = {
+    set: jest.fn().mockResolvedValue('OK'),
+    del: jest.fn().mockResolvedValue(1),
+  };
+
+  const notificationsGateway = {
+    sendNotificationToUser: jest.fn(),
+    server: { in: jest.fn().mockReturnThis(), disconnectSockets: jest.fn() },
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
@@ -49,8 +59,9 @@ describe('AdminService (P1 guards)', () => {
         { provide: DataSource, useValue: dataSource },
         { provide: getQueueToken('auctions'), useValue: queue },
         { provide: NotificationsService, useValue: { create: jest.fn() } },
-        { provide: NotificationsGateway, useValue: { sendNotificationToUser: jest.fn() } },
+        { provide: NotificationsGateway, useValue: notificationsGateway },
         { provide: AuctionsGateway, useValue: auctionsGateway },
+        { provide: 'REDIS_CLIENT', useValue: redis },
       ],
     }).compile();
 
@@ -146,7 +157,7 @@ describe('AdminService (P1 guards)', () => {
     expect(emittedPayload.creator.phone).toBeUndefined();
   });
 
-  it('should clear refreshToken when suspending a non-admin user', async () => {
+  it('should clear refreshToken, set Redis ban key, and disconnect sockets when suspending a non-admin user', async () => {
     usersRepo.findOneBy.mockResolvedValue({
       id: 'user-1',
       role: UserRole.USER,
@@ -159,6 +170,19 @@ describe('AdminService (P1 guards)', () => {
     expect(usersRepo.save).toHaveBeenCalledWith(
       expect.objectContaining({ isActive: false, refreshToken: null }),
     );
+    expect(redis.set).toHaveBeenCalledWith('user:banned:user-1', '1', 'EX', 86400);
+    expect(notificationsGateway.server.in).toHaveBeenCalledWith('user-user-1');
+    expect(notificationsGateway.server.disconnectSockets).toHaveBeenCalledWith(true);
+
+    usersRepo.findOneBy.mockResolvedValueOnce({
+      id: 'user-1',
+      role: UserRole.USER,
+      isActive: false,
+      refreshToken: null,
+    });
+    const unban = await service.toggleUserStatus('user-1');
+    expect(unban.isActive).toBe(true);
+    expect(redis.del).toHaveBeenCalledWith('user:banned:user-1');
   });
 
   it('searches users by name or email with escaped LIKE wildcards and safe select', async () => {
