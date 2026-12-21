@@ -44,6 +44,7 @@ export default function EditAuction() {
 
   const loadAuction = useCallback(async () => {
     if (!user || !id) return;
+    let redirecting = false;
     setLoading(true);
     setLoadError('');
     try {
@@ -53,11 +54,13 @@ export default function EditAuction() {
       ]);
       const auction = auctionRes.data;
       if (auction.creator?.id !== user.id) {
-        router.push(`/auctions/${id}`);
+        redirecting = true;
+        router.replace(`/auctions/${id}`);
         return;
       }
       if (auction.status === 'sold' || auction.status === 'cancelled') {
-        router.push(`/auctions/${id}`);
+        redirecting = true;
+        router.replace(`/auctions/${id}`);
         return;
       }
       setCategories(catsRes.data);
@@ -86,7 +89,9 @@ export default function EditAuction() {
     } catch (err: any) {
       setLoadError(getApiErrorMessage(err, 'Failed to load auction'));
     } finally {
-      setLoading(false);
+      if (!redirecting) {
+        setLoading(false);
+      }
     }
   }, [id, user, router]);
 

@@ -617,7 +617,6 @@ export default function AuctionDetails() {
   const isSeller = user?.id === auction.creator?.id;
   const isWinner = user?.id === auction.winnerId;
   const images = auction.images?.length > 0 ? auction.images : [];
-  const isEndingSoon = auction.endTime && (new Date(auction.endTime).getTime() - Date.now()) < 3600000 && auction.status === 'active';
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -636,7 +635,7 @@ export default function AuctionDetails() {
         >
           <div className="card p-6 w-full max-w-sm">
             <h3 id="delete-auction-modal-title" className="text-lg font-bold text-gray-900 mb-2">Delete Auction</h3>
-            <p className="text-sm text-gray-500 mb-5">Are you sure? This will permanently delete this auction and all its bids. This cannot be undone.</p>
+            <p className="text-sm text-gray-500 mb-5">Are you sure? This will permanently delete this auction. Auctions with existing bids cannot be deleted.</p>
             <div className="flex gap-3">
               <button type="button" onClick={() => setShowDeleteConfirm(false)} className="btn-secondary flex-1">Cancel</button>
               <button type="button" onClick={handleDelete} disabled={deletingAuction} className="flex-1 btn-primary bg-red-600 hover:bg-red-700 shadow-red-200">
@@ -882,7 +881,11 @@ export default function AuctionDetails() {
             <div className="card p-6 sticky top-20">
               <div className="text-center mb-5">
                 <p className="text-xs text-gray-400 uppercase tracking-wider font-medium mb-1">
-                  {auction.status === 'active' ? 'Current Bid' : 'Final Price'}
+                  {auction.status === 'active'
+                    ? 'Current Bid'
+                    : auction.status === 'pending'
+                      ? 'Starting Price'
+                      : 'Final Price'}
                 </p>
                 <p className="text-4xl font-extrabold text-gray-900">
                   ${Number(auction.currentPrice).toLocaleString(undefined, { minimumFractionDigits: 2 })}
@@ -902,6 +905,12 @@ export default function AuctionDetails() {
               {auction.status === 'active' && auction.auctionType === 'manual' && (
                 <div className="flex items-center justify-center gap-2 text-xs font-semibold text-purple-700 bg-purple-50 rounded-full py-1.5 px-3 mb-5">
                   Seller closes manually
+                </div>
+              )}
+              {auction.status === 'pending' && (
+                <div className="flex flex-col items-center gap-1.5 bg-amber-50 border border-amber-200 rounded-xl py-2.5 px-3 mb-5 text-center">
+                  <span className="text-xs font-semibold text-amber-800">Bidding starts in</span>
+                  <CountdownTimer endTime={auction.startTime} className="text-sm text-amber-900" />
                 </div>
               )}
 

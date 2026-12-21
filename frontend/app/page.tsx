@@ -143,6 +143,7 @@ function HomeContent() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [sort, setSort] = useState('newest');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'pending'>('active');
   const [auctionType, setAuctionType] = useState('');
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('');
@@ -163,7 +164,7 @@ function HomeContent() {
         page: page.toString(),
         limit: '12',
         sort,
-        status: 'active',
+        status: statusFilter,
       });
       if (search) queryParams.append('search', search);
       if (auctionType) queryParams.append('auctionType', auctionType);
@@ -183,7 +184,7 @@ function HomeContent() {
         setLoading(false);
       }
     }
-  }, [page, search, sort, auctionType, selectedCategory]);
+  }, [page, search, sort, auctionType, selectedCategory, statusFilter]);
 
   useEffect(() => { fetchCategories(); }, []);
   useEffect(() => { setPage(1); }, [search]);
@@ -292,7 +293,7 @@ function HomeContent() {
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
           <div>
             <h2 className="text-2xl font-bold text-gray-900">
-              {search ? `Results for "${search}"` : 'Live Auctions'}
+              {search ? `Results for "${search}"` : statusFilter === 'pending' ? 'Starting Soon' : 'Live Auctions'}
             </h2>
             {!loading && (
               <p className="text-sm text-gray-500 mt-1">{total} auction{total !== 1 ? 's' : ''} found</p>
@@ -300,6 +301,29 @@ function HomeContent() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            {/* Status pills */}
+            <div className="flex items-center gap-1.5">
+              {([
+                { value: 'active', label: 'Live' },
+                { value: 'pending', label: 'Starting Soon' },
+              ] as const).map(opt => (
+                <button
+                  key={opt.value}
+                  onClick={() => {
+                    setStatusFilter(opt.value);
+                    setPage(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                    statusFilter === opt.value
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white border border-gray-200 text-gray-600 hover:border-indigo-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             {/* Auction type pills */}
             <div className="flex items-center gap-1.5">
               {['', 'timed', 'manual'].map(type => (

@@ -35,6 +35,7 @@ export default function CreateAuction() {
     startingPrice: '',
     minBidIncrement: '1',
     reservePrice: '',
+    startTime: '',
     endTime: '',
     location: '',
     shippingInfo: '',
@@ -87,6 +88,10 @@ export default function CreateAuction() {
       setError('End time is required for timed auctions.');
       return;
     }
+    if (form.startTime && auctionType === 'timed' && form.endTime && new Date(form.startTime) >= new Date(form.endTime)) {
+      setError('Start time must be before end time.');
+      return;
+    }
     setLoading(true);
     try {
       const payload: any = {
@@ -98,6 +103,7 @@ export default function CreateAuction() {
         startingPrice: Number(form.startingPrice),
         minBidIncrement: form.minBidIncrement ? Number(form.minBidIncrement) : 1,
         reservePrice: form.reservePrice ? Number(form.reservePrice) : undefined,
+        startTime: form.startTime ? new Date(form.startTime).toISOString() : undefined,
         images: imageUrls.filter(u => u.trim() !== ''),
         videoUrl: form.videoUrl || undefined,
       };
@@ -232,13 +238,20 @@ export default function CreateAuction() {
               </div>
             </div>
 
-            {auctionType === 'timed' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time <span className="text-red-500">*</span></label>
-                <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={formatLocalDateTimeMin()} className="input-field" />
-                <p className="text-xs text-gray-400 mt-1.5">The auction will automatically end at this time.</p>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Start Date & Time <span className="text-gray-400 font-normal">(optional)</span></label>
+                <input type="datetime-local" name="startTime" value={form.startTime} onChange={handleChange} min={formatLocalDateTimeMin()} className="input-field" />
+                <p className="text-xs text-gray-400 mt-1.5">Leave blank to start immediately, or schedule a future start time.</p>
               </div>
-            )}
+              {auctionType === 'timed' && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time <span className="text-red-500">*</span></label>
+                  <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={form.startTime || formatLocalDateTimeMin()} className="input-field" />
+                  <p className="text-xs text-gray-400 mt-1.5">The auction will automatically end at this time.</p>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Images & Video */}
