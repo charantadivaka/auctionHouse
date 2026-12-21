@@ -6,7 +6,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
-import { GoogleStrategy } from './strategies/google.strategy';
+import { GoogleOAuthConfiguredGuard, GoogleStrategy } from './strategies/google.strategy';
 import { User } from '../users/user.entity';
 import { RefreshToken } from './refresh-token.entity';
 import { MailModule } from '../mail/mail.module';
@@ -31,7 +31,7 @@ import { MailModule } from '../mail/mail.module';
       },
     }),
   ],
-  providers: [AuthService, JwtStrategy, GoogleStrategy],
+  providers: [AuthService, JwtStrategy, GoogleStrategy, GoogleOAuthConfiguredGuard],
   controllers: [AuthController],
   exports: [JwtModule, PassportModule],
 })

@@ -8,12 +8,15 @@ import {
   Res,
   HttpCode,
   HttpStatus,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Request, Response } from 'express';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { GoogleOAuthConfiguredGuard, isGoogleOAuthConfigured } from './strategies/google.strategy';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
@@ -35,7 +38,10 @@ const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    @Optional() private readonly configService?: ConfigService,
+  ) {}
 
   private getRefreshCookieOptions() {
     const isProd = process.env.NODE_ENV === 'production';
@@ -247,11 +253,23 @@ export class AuthController {
   }
 
   @ApiOperation({
+    summary: 'List enabled authentication providers',
+    description:
+      'Reports whether optional third-party OAuth providers (e.g. Google) are configured.',
+  })
+  @Get('providers')
+  getProviders() {
+    return {
+      google: isGoogleOAuthConfigured(this.configService),
+    };
+  }
+
+  @ApiOperation({
     summary: 'Initiate Google OAuth login',
     description: 'Redirects to Google OAuth consent screen.',
   })
   @Get('google')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(GoogleOAuthConfiguredGuard, AuthGuard('google'))
   async googleAuth(@Req() _req) {}
 
   @ApiOperation({
@@ -259,7 +277,7 @@ export class AuthController {
     description: 'Handled by Google. Issues a one-time exchange code and redirects to frontend.',
   })
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
+  @UseGuards(GoogleOAuthConfiguredGuard, AuthGuard('google'))
   async googleAuthRedirect(@Req() req: Request, @Res() res: Response) {
     const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
     try {

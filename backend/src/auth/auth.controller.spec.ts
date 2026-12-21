@@ -124,6 +124,25 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
     expect(result).toEqual({ message: 'Logged out successfully' });
   });
 
+  it('getProviders() reflects Google OAuth configuration status', () => {
+    const prevId = process.env.GOOGLE_CLIENT_ID;
+    const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+    try {
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+      expect(controller.getProviders()).toEqual({ google: false });
+
+      process.env.GOOGLE_CLIENT_ID = 'real-client-id';
+      process.env.GOOGLE_CLIENT_SECRET = 'real-client-secret';
+      expect(controller.getProviders()).toEqual({ google: true });
+    } finally {
+      if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+      else process.env.GOOGLE_CLIENT_ID = prevId;
+      if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+      else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+    }
+  });
+
   it('googleAuthRedirect() redirects with one-time code without setting non-HttpOnly token cookie', async () => {
     authService.createGoogleOAuthCode.mockResolvedValue('oauth-code-123');
     const req: any = { user: { email: 'a@b.com' } };
