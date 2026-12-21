@@ -115,6 +115,18 @@ const nextConfig = {
   outputFileTracingRoot: path.join(__dirname),
   reactStrictMode: true,
 
+  webpack(config, { isServer }) {
+    // Prevent webpack from walking above frontend/ to stray parent node_modules directories
+    config.resolve.modules = [path.resolve(__dirname, 'node_modules')];
+    if (!isServer) {
+      config.resolve.alias = {
+        ...(config.resolve.alias || {}),
+        process: require.resolve('next/dist/build/polyfills/process'),
+      };
+    }
+    return config;
+  },
+
   async headers() {
     return [
       {
