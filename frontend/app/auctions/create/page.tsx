@@ -43,8 +43,22 @@ export default function CreateAuction() {
   });
 
   useEffect(() => {
+    document.title = 'Create Auction | AuctionHouse';
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, []);
+
+  useEffect(() => {
     if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
+
+  useEffect(() => {
+    document.title = 'Create Auction | AuctionHouse';
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, []);
 
   useEffect(() => {
     api.get('/categories').then(res => setCategories(res.data)).catch(() => {});
@@ -178,26 +192,26 @@ export default function CreateAuction() {
             <h2 className="text-base font-bold text-gray-900">Basic Information</h2>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Title <span className="text-red-500">*</span></label>
-              <input name="title" required value={form.title} onChange={handleChange} className="input-field" placeholder="e.g. Vintage Rolex Submariner" />
+              <label htmlFor="create-title" className="block text-sm font-medium text-gray-700 mb-1.5">Title <span className="text-red-500">*</span></label>
+              <input id="create-title" name="title" required value={form.title} onChange={handleChange} className="input-field" placeholder="e.g. Vintage Rolex Submariner" />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Description <span className="text-red-500">*</span></label>
-              <textarea name="description" required rows={4} value={form.description} onChange={handleChange} className="input-field resize-none" placeholder="Describe your item in detail — condition, history, any flaws..." />
+              <label htmlFor="create-description" className="block text-sm font-medium text-gray-700 mb-1.5">Description <span className="text-red-500">*</span></label>
+              <textarea id="create-description" name="description" required rows={4} value={form.description} onChange={handleChange} className="input-field resize-none" placeholder="Describe your item in detail — condition, history, any flaws..." />
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Category (optional)</label>
-                <select name="categoryId" value={form.categoryId} onChange={handleChange} className="input-field" suppressHydrationWarning>
+                <label htmlFor="create-category" className="block text-sm font-medium text-gray-700 mb-1.5">Category (optional)</label>
+                <select id="create-category" name="categoryId" value={form.categoryId} onChange={handleChange} className="input-field" suppressHydrationWarning>
                   <option value="">Select category</option>
                   {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Condition</label>
-                <select name="condition" value={form.condition} onChange={handleChange} className="input-field" suppressHydrationWarning>
+                <label htmlFor="create-condition" className="block text-sm font-medium text-gray-700 mb-1.5">Condition</label>
+                <select id="create-condition" name="condition" value={form.condition} onChange={handleChange} className="input-field" suppressHydrationWarning>
                   <option value="new">New</option>
                   <option value="like_new">Like New</option>
                   <option value="good">Good</option>
@@ -216,38 +230,38 @@ export default function CreateAuction() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Starting Price <span className="text-red-500">*</span></label>
+                <label htmlFor="create-starting-price" className="block text-sm font-medium text-gray-700 mb-1.5">Starting Price <span className="text-red-500">*</span></label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">$</span>
-                  <input type="number" name="startingPrice" required min="0.01" step="0.01" value={form.startingPrice} onChange={handleChange} className="input-field pl-7" placeholder="0.00" />
+                  <input id="create-starting-price" type="number" name="startingPrice" required min="0.01" step="0.01" value={form.startingPrice} onChange={handleChange} className="input-field pl-7" placeholder="0.00" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment</label>
+                <label htmlFor="create-min-increment" className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">$</span>
-                  <input type="number" name="minBidIncrement" min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7" placeholder="1.00" />
+                  <input id="create-min-increment" type="number" name="minBidIncrement" min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7" placeholder="1.00" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price</label>
+                <label htmlFor="create-reserve-price" className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">$</span>
-                  <input type="number" name="reservePrice" min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7" placeholder="Optional" />
+                  <input id="create-reserve-price" type="number" name="reservePrice" min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7" placeholder="Optional" />
                 </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Start Date & Time <span className="text-gray-400 font-normal">(optional)</span></label>
-                <input type="datetime-local" name="startTime" value={form.startTime} onChange={handleChange} min={formatLocalDateTimeMin()} className="input-field" />
+                <label htmlFor="create-start-time" className="block text-sm font-medium text-gray-700 mb-1.5">Start Date & Time <span className="text-gray-400 font-normal">(optional)</span></label>
+                <input id="create-start-time" type="datetime-local" name="startTime" value={form.startTime} onChange={handleChange} min={formatLocalDateTimeMin()} className="input-field" />
                 <p className="text-xs text-gray-400 mt-1.5">Leave blank to start immediately, or schedule a future start time.</p>
               </div>
               {auctionType === 'timed' && (
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time <span className="text-red-500">*</span></label>
-                  <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={form.startTime || formatLocalDateTimeMin()} className="input-field" />
+                  <label htmlFor="create-end-time" className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time <span className="text-red-500">*</span></label>
+                  <input id="create-end-time" type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} min={form.startTime || formatLocalDateTimeMin()} className="input-field" />
                   <p className="text-xs text-gray-400 mt-1.5">The auction will automatically end at this time.</p>
                 </div>
               )}
@@ -261,7 +275,7 @@ export default function CreateAuction() {
             </h2>
 
             <div className="space-y-4">
-              <label className="block text-sm font-medium text-gray-700">Images (up to 5)</label>
+              <p className="block text-sm font-medium text-gray-700">Images (up to 5)</p>
               
               {imageUrls.length > 0 && (
                 <div className="grid grid-cols-5 gap-4">
@@ -270,6 +284,7 @@ export default function CreateAuction() {
                       <img src={getImageUrl(url)} alt={`Upload ${idx + 1}`} className="w-full h-full object-cover" />
                       <button 
                         type="button" 
+                        aria-label={`Remove image ${idx + 1}`}
                         onClick={() => setImageUrls(imageUrls.filter((_, i) => i !== idx))} 
                         className="absolute top-1 right-1 bg-white/90 text-red-500 rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity hover:bg-white"
                       >
@@ -282,7 +297,7 @@ export default function CreateAuction() {
 
               {imageUrls.length < 5 && (
                 <div className="flex items-center gap-3">
-                  <label className="flex-1 cursor-pointer">
+                  <label htmlFor="create-image-upload" className="flex-1 cursor-pointer">
                     <div className="flex items-center justify-center gap-2 border-2 border-dashed border-gray-300 rounded-xl p-6 hover:border-indigo-500 hover:bg-indigo-50 transition-colors">
                       {uploadingImage ? (
                         <div className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
@@ -293,13 +308,14 @@ export default function CreateAuction() {
                         {uploadingImage ? 'Uploading...' : 'Click to upload image'}
                       </span>
                     </div>
-                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={handleImageUpload} disabled={uploadingImage} />
+                    <input id="create-image-upload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={handleImageUpload} disabled={uploadingImage} />
                   </label>
                   
                   <div className="flex-1">
-                    <p className="text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</p>
+                    <label htmlFor="create-image-url" className="block text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</label>
                     <div className="flex gap-2">
                       <input
+                        id="create-image-url"
                         type="url"
                         value={imageUrlInput}
                         onChange={(e) => setImageUrlInput(e.target.value)}
@@ -336,10 +352,10 @@ export default function CreateAuction() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
-                <Video className="w-4 h-4" /> Product Video URL <span className="text-gray-400 font-normal">(optional)</span>
+              <label htmlFor="create-video-url" className="block text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
+                <Video className="w-4 h-4" aria-hidden="true" /> Product Video URL <span className="text-gray-400 font-normal">(optional)</span>
               </label>
-              <input type="url" name="videoUrl" value={form.videoUrl} onChange={handleChange} className="input-field" placeholder="https://youtube.com/watch?v=..." />
+              <input id="create-video-url" type="url" name="videoUrl" value={form.videoUrl} onChange={handleChange} className="input-field" placeholder="https://youtube.com/watch?v=..." />
             </div>
           </div>
 
@@ -348,12 +364,12 @@ export default function CreateAuction() {
             <h2 className="text-base font-bold text-gray-900">Location & Shipping</h2>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Item Location</label>
-                <input name="location" value={form.location} onChange={handleChange} className="input-field" placeholder="e.g. New York, USA" />
+                <label htmlFor="create-location" className="block text-sm font-medium text-gray-700 mb-1.5">Item Location</label>
+                <input id="create-location" name="location" value={form.location} onChange={handleChange} className="input-field" placeholder="e.g. New York, USA" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Shipping Info</label>
-                <input name="shippingInfo" value={form.shippingInfo} onChange={handleChange} className="input-field" placeholder="e.g. Free shipping" />
+                <label htmlFor="create-shipping-info" className="block text-sm font-medium text-gray-700 mb-1.5">Shipping Info</label>
+                <input id="create-shipping-info" name="shippingInfo" value={form.shippingInfo} onChange={handleChange} className="input-field" placeholder="e.g. Free shipping" />
               </div>
             </div>
           </div>

@@ -565,6 +565,15 @@ export default function AuctionDetails() {
     }
   };
 
+  useEffect(() => {
+    if (auction?.title) {
+      document.title = `${auction.title} | AuctionHouse`;
+    }
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, [auction?.title]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-50">

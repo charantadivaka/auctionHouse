@@ -176,6 +176,15 @@ export default function Profile() {
     fetchProfile();
   }, [fetchProfile]);
 
+  useEffect(() => {
+    if (profile?.name) {
+      document.title = `${profile.name} | AuctionHouse`;
+    }
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, [profile?.name]);
+
   const handleLoadMoreAuctions = async () => {
     if (loadingMoreAuctions) return;
     setLoadingMoreAuctions(true);

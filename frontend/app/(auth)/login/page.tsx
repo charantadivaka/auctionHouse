@@ -117,9 +117,9 @@ function CredentialsStep({
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Email address</label>
+          <label htmlFor="login-email" className="block text-sm font-medium text-gray-700 mb-1.5">Email address</label>
           <div className="relative">
-            <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
             <input
               id="login-email"
               type="email"
@@ -135,9 +135,9 @@ function CredentialsStep({
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
+          <label htmlFor="login-password" className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
           <div className="relative">
-            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
             <input
               id="login-password"
               type={showPassword ? 'text' : 'password'}
@@ -152,10 +152,11 @@ function CredentialsStep({
             <button
               type="button"
               onClick={() => setShowPassword(v => !v)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
               suppressHydrationWarning
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
             </button>
           </div>
         </div>
@@ -327,7 +328,7 @@ function OtpStep({
       )}
 
       {/* OTP boxes */}
-      <div className="flex justify-center gap-2 mb-6" onPaste={handlePaste}>
+      <div className="flex justify-center gap-2 mb-6" onPaste={handlePaste} role="group" aria-label="6-digit verification code">
         {digits.map((digit, i) => (
           <input
             key={i}
@@ -335,6 +336,8 @@ function OtpStep({
             ref={el => { inputRefs.current[i] = el; }}
             type="text"
             inputMode="numeric"
+            autoComplete={i === 0 ? 'one-time-code' : 'off'}
+            aria-label={`Verification digit ${i + 1} of ${OTP_LENGTH}`}
             maxLength={1}
             value={digit}
             onChange={e => handleDigitChange(i, e.target.value)}
@@ -399,6 +402,13 @@ function LoginContent() {
   const [otpEmail, setOtpEmail] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
+
+  useEffect(() => {
+    document.title = step === 'otp' ? 'Verify Code | AuctionHouse' : 'Sign In | AuctionHouse';
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, [step]);
 
   const rawRedirect = searchParams.get('redirect') || '';
   const safeRedirect =

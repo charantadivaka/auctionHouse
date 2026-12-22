@@ -39,6 +39,17 @@ export default function EditAuction() {
   });
 
   useEffect(() => {
+    if (form.title) {
+      document.title = `Edit ${form.title} | AuctionHouse`;
+    } else {
+      document.title = 'Edit Auction | AuctionHouse';
+    }
+    return () => {
+      document.title = 'AuctionHouse | Premium Online Auctions';
+    };
+  }, [form.title]);
+
+  useEffect(() => {
     if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
 
@@ -227,24 +238,24 @@ export default function EditAuction() {
           <div className="card p-6 space-y-5">
             <h2 className="text-base font-bold text-gray-900">Basic Information</h2>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Title</label>
-              <input name="title" required disabled={hasBids} value={form.title} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
+              <label htmlFor="edit-title" className="block text-sm font-medium text-gray-700 mb-1.5">Title</label>
+              <input id="edit-title" name="title" required disabled={hasBids} value={form.title} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Description</label>
-              <textarea name="description" required disabled={hasBids} rows={4} value={form.description} onChange={handleChange} className="input-field resize-none disabled:bg-gray-100 disabled:text-gray-500" />
+              <label htmlFor="edit-description" className="block text-sm font-medium text-gray-700 mb-1.5">Description</label>
+              <textarea id="edit-description" name="description" required disabled={hasBids} rows={4} value={form.description} onChange={handleChange} className="input-field resize-none disabled:bg-gray-100 disabled:text-gray-500" />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Category</label>
-                <select name="categoryId" disabled={hasBids} value={form.categoryId} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
+                <label htmlFor="edit-category" className="block text-sm font-medium text-gray-700 mb-1.5">Category</label>
+                <select id="edit-category" name="categoryId" disabled={hasBids} value={form.categoryId} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
                   <option value="">Select category</option>
                   {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Condition</label>
-                <select name="condition" disabled={hasBids} value={form.condition} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
+                <label htmlFor="edit-condition" className="block text-sm font-medium text-gray-700 mb-1.5">Condition</label>
+                <select id="edit-condition" name="condition" disabled={hasBids} value={form.condition} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" suppressHydrationWarning>
                   <option value="new">New</option>
                   <option value="like_new">Like New</option>
                   <option value="good">Good</option>
@@ -259,24 +270,24 @@ export default function EditAuction() {
             <h2 className="text-base font-bold text-gray-900">Pricing & Timing</h2>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment ($)</label>
+                <label htmlFor="edit-min-increment" className="block text-sm font-medium text-gray-700 mb-1.5">Min. Bid Increment ($)</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input type="number" name="minBidIncrement" disabled={hasBids} min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" />
+                  <input id="edit-min-increment" type="number" name="minBidIncrement" disabled={hasBids} min="0.01" step="0.01" value={form.minBidIncrement} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price ($)</label>
+                <label htmlFor="edit-reserve-price" className="block text-sm font-medium text-gray-700 mb-1.5">Reserve Price ($)</label>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">$</span>
-                  <input type="number" name="reservePrice" disabled={hasBids} min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" placeholder="Optional (clear to remove)" />
+                  <input id="edit-reserve-price" type="number" name="reservePrice" disabled={hasBids} min="0.01" step="0.01" value={form.reservePrice} onChange={handleChange} className="input-field pl-7 disabled:bg-gray-100 disabled:text-gray-500" placeholder="Optional (clear to remove)" />
                 </div>
               </div>
             </div>
             {auctionType === 'timed' && (
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time</label>
-                <input type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} className="input-field" />
+                <label htmlFor="edit-end-time" className="block text-sm font-medium text-gray-700 mb-1.5">End Date & Time</label>
+                <input id="edit-end-time" type="datetime-local" name="endTime" value={form.endTime} onChange={handleChange} className="input-field" />
               </div>
             )}
           </div>
@@ -284,7 +295,7 @@ export default function EditAuction() {
           <div className="card p-6 space-y-5">
             <h2 className="text-base font-bold text-gray-900">Images & Video</h2>
             <div className="space-y-4">
-              <label className="block text-sm font-medium text-gray-700">Images (up to 5)</label>
+              <p className="block text-sm font-medium text-gray-700">Images (up to 5)</p>
               
               {imageUrls.length > 0 && (
                 <div className="grid grid-cols-5 gap-4">
@@ -308,7 +319,7 @@ export default function EditAuction() {
 
               {!hasBids && imageUrls.length < 5 && (
                 <div className="flex items-center gap-3">
-                  <label className="flex-1 cursor-pointer">
+                  <label htmlFor="edit-image-upload" className="flex-1 cursor-pointer">
                     <div className="flex items-center justify-center gap-2 border-2 border-dashed border-gray-300 rounded-xl p-6 hover:border-indigo-500 hover:bg-indigo-50 transition-colors">
                       {uploadingImage ? (
                         <div className="w-5 h-5 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin" />
@@ -319,13 +330,14 @@ export default function EditAuction() {
                         {uploadingImage ? 'Uploading...' : 'Click to upload image'}
                       </span>
                     </div>
-                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={handleImageUpload} disabled={uploadingImage} />
+                    <input id="edit-image-upload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={handleImageUpload} disabled={uploadingImage} />
                   </label>
                   
                   <div className="flex-1">
-                    <p className="text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</p>
+                    <label htmlFor="edit-image-url" className="block text-xs font-semibold text-gray-400 mb-2 px-1 uppercase tracking-wider">Or paste URL</label>
                     <div className="flex gap-2">
                       <input
+                        id="edit-image-url"
                         type="url"
                         value={imageUrlInput}
                         onChange={(e) => setImageUrlInput(e.target.value)}
@@ -361,8 +373,8 @@ export default function EditAuction() {
               )}
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Video URL (optional)</label>
-              <input type="url" name="videoUrl" disabled={hasBids} value={form.videoUrl} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" placeholder="https://youtube.com/watch?v=..." />
+              <label htmlFor="edit-video-url" className="block text-sm font-medium text-gray-700 mb-1.5">Video URL (optional)</label>
+              <input id="edit-video-url" type="url" name="videoUrl" disabled={hasBids} value={form.videoUrl} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" placeholder="https://youtube.com/watch?v=..." />
             </div>
           </div>
 
@@ -370,12 +382,12 @@ export default function EditAuction() {
             <h2 className="text-base font-bold text-gray-900">Location & Shipping</h2>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Item Location</label>
-                <input name="location" disabled={hasBids} value={form.location} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
+                <label htmlFor="edit-location" className="block text-sm font-medium text-gray-700 mb-1.5">Item Location</label>
+                <input id="edit-location" name="location" disabled={hasBids} value={form.location} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Shipping Info</label>
-                <input name="shippingInfo" disabled={hasBids} value={form.shippingInfo} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
+                <label htmlFor="edit-shipping-info" className="block text-sm font-medium text-gray-700 mb-1.5">Shipping Info</label>
+                <input id="edit-shipping-info" name="shippingInfo" disabled={hasBids} value={form.shippingInfo} onChange={handleChange} className="input-field disabled:bg-gray-100 disabled:text-gray-500" />
               </div>
             </div>
           </div>

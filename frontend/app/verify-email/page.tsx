@@ -138,10 +138,11 @@ function VerifyEmailContent() {
               <h1 className="text-xl font-bold text-gray-900 mb-2">Verification Failed</h1>
               <p className="text-gray-600 text-sm mb-6">{message}</p>
               <form onSubmit={handleResend} className="space-y-3 mb-4 text-left">
-                <label className="block text-xs font-medium text-gray-600">
+                <label htmlFor="resend-verify-email" className="block text-xs font-medium text-gray-600">
                   Resend verification link
                 </label>
                 <input
+                  id="resend-verify-email"
                   type="email"
                   required
                   value={resendEmail}
