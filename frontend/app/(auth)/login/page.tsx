@@ -371,7 +371,7 @@ function OtpStep({
       <div className="text-center text-sm text-gray-500">
         {countdown > 0 ? (
           <span>
-            Code expires in{' '}
+            Resend code in{' '}
             <span className="font-semibold text-gray-700">
               {Math.floor(countdown / 60)}:{String(countdown % 60).padStart(2, '0')}
             </span>

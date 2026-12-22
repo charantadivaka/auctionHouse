@@ -296,12 +296,12 @@ export default function Profile() {
 
           <div className="px-6 pb-6">
             {/* Avatar row — pulls up into the banner */}
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-4">
               <div className="flex flex-col sm:flex-row sm:items-end gap-4">
                 <img
                   src={getImageUrl(profile.avatarUrl) || `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.name)}&size=128&background=6366f1&color=fff`}
                   alt={profile.name}
-                  className="w-24 h-24 rounded-2xl border-4 border-white shadow-lg object-cover bg-white flex-shrink-0 -mt-0"
+                  className="w-24 h-24 rounded-2xl border-4 border-white shadow-lg object-cover bg-white flex-shrink-0 -mt-12 relative z-10"
                 />
                 {/* Name block — sits below banner, never overlapping it */}
                 <div className="mt-2 sm:mt-0 min-w-0">

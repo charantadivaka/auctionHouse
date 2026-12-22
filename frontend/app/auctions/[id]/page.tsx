@@ -63,7 +63,7 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
     if (!user || !auctionId) return;
     let chatSocket: any;
     try {
-      chatSocket = socketManager.instance.getChatSocket?.();
+      chatSocket = socketManager.getChatSocket();
     } catch {}
     if (!chatSocket) return;
 
@@ -127,7 +127,7 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
       return;
     }
     let chatSocket: any;
-    try { chatSocket = socketManager.instance.getChatSocket?.(); } catch {}
+    try { chatSocket = socketManager.getChatSocket(); } catch {}
     if (!chatSocket || !chatSocket.connected) {
       setChatError('Chat is currently disconnected. Please wait a moment and try again.');
       return;
@@ -140,7 +140,7 @@ function ChatPanel({ auctionId, user }: { auctionId: string; user: any }) {
   const handleTyping = () => {
     if (!user) return;
     let chatSocket: any;
-    try { chatSocket = socketManager.instance.getChatSocket?.(); } catch {}
+    try { chatSocket = socketManager.getChatSocket(); } catch {}
     if (!chatSocket || !chatSocket.connected) return;
     chatSocket.emit('typing', { auctionId, isTyping: true });
     if (typingTimer.current) {
