@@ -1,13 +1,15 @@
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
-import { api } from '@/lib/api';
+import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
-import { Activity, DollarSign, Package, ShoppingBag, ArrowRight, TrendingUp, PlusCircle, Star, Eye } from 'lucide-react';
+import { Activity, DollarSign, Package, ShoppingBag, ArrowRight, TrendingUp, PlusCircle, Star, Eye, AlertTriangle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
+import toast from 'react-hot-toast';
 import { getImageUrl } from '@/lib/media';
+import { getBidStatusBadge } from '@/lib/bid-status';
 import type { Auction, Bid, DashboardStats } from '@/lib/types';
 
 const StatCard = ({ icon: Icon, label, value, color }: { icon: any; label: string; value: any; color: string }) => (
@@ -29,31 +31,57 @@ export default function Dashboard() {
   const [myBids, setMyBids] = useState<Bid[]>([]);
   const [myAuctions, setMyAuctions] = useState<Auction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authLoading && !user) router.push('/login');
   }, [user, authLoading, router]);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      if (!user) return;
-      try {
-        const [statsRes, bidsRes, auctionsRes] = await Promise.all([
-          api.get('/users/me/dashboard'),
-          api.get('/bids/me?limit=5'),
-          api.get('/auctions/mine?limit=4'),
-        ]);
-        setStats(statsRes.data);
-        setMyBids(bidsRes.data.data || []);
-        setMyAuctions(auctionsRes.data?.data || []);
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
+  const fetchData = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [statsRes, bidsRes, auctionsRes] = await Promise.allSettled([
+        api.get('/users/me/dashboard'),
+        api.get('/bids/me?limit=5'),
+        api.get('/auctions/mine?limit=4'),
+      ]);
+
+      const failures: unknown[] = [];
+
+      if (statsRes.status === 'fulfilled') {
+        setStats(statsRes.value.data);
+      } else {
+        failures.push(statsRes.reason);
       }
-    };
-    fetchData();
+
+      if (bidsRes.status === 'fulfilled') {
+        setMyBids(bidsRes.value.data?.data || []);
+      } else {
+        failures.push(bidsRes.reason);
+      }
+
+      if (auctionsRes.status === 'fulfilled') {
+        setMyAuctions(auctionsRes.value.data?.data || []);
+      } else {
+        failures.push(auctionsRes.reason);
+      }
+
+      if (failures.length > 0) {
+        console.error('Failed to load some dashboard sections:', failures);
+        const msg = getApiErrorMessage(failures[0], 'Failed to load dashboard data');
+        setLoadError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   if (authLoading || !user || loading) {
     return (
@@ -89,12 +117,32 @@ export default function Dashboard() {
           </Link>
         </div>
 
+        {/* Error banner */}
+        {loadError && (
+          <div
+            role="alert"
+            className="mb-6 p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2.5 text-sm text-amber-800">
+              <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0" aria-hidden="true" />
+              <span>Some dashboard data failed to load: {loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={fetchData}
+              className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5 self-start sm:self-auto"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> Retry
+            </button>
+          </div>
+        )}
+
         {/* Stats */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-8">
-          <StatCard icon={Package}      label="Active Listings"  value={stats?.activeListings} color="bg-blue-100 text-blue-600" />
-          <StatCard icon={Activity}     label="Active Bids"      value={stats?.activeBids}     color="bg-indigo-100 text-indigo-600" />
-          <StatCard icon={DollarSign}   label="Items Sold"       value={stats?.soldListings}   color="bg-green-100 text-green-600" />
-          <StatCard icon={ShoppingBag}  label="Auctions Won"     value={stats?.wonAuctions}    color="bg-purple-100 text-purple-600" />
+          <StatCard icon={Package}      label="Active Listings"  value={stats ? stats.activeListings : loadError ? '—' : 0} color="bg-blue-100 text-blue-600" />
+          <StatCard icon={Activity}     label="Active Bids"      value={stats ? stats.activeBids : loadError ? '—' : 0}     color="bg-indigo-100 text-indigo-600" />
+          <StatCard icon={DollarSign}   label="Items Sold"       value={stats ? stats.soldListings : loadError ? '—' : 0}   color="bg-green-100 text-green-600" />
+          <StatCard icon={ShoppingBag}  label="Auctions Won"     value={stats ? stats.wonAuctions : loadError ? '—' : 0}    color="bg-purple-100 text-purple-600" />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -119,6 +167,7 @@ export default function Dashboard() {
                 {myBids.map(bid => {
                   const auction = bid.auction;
                   if (!auction) return null;
+                  const badge = getBidStatusBadge(bid, user.id);
                   return (
                     <li key={bid.id} className="px-6 py-4 flex items-center gap-3 hover:bg-gray-50 transition-colors">
                       <div className="flex-1 min-w-0">
@@ -130,12 +179,8 @@ export default function Dashboard() {
                         </p>
                       </div>
                       <div className="flex items-center gap-3 flex-shrink-0">
-                        <span className={`badge ${
-                          auction.status === 'active'
-                            ? 'badge-primary'
-                            : bid.isWinningBid ? 'badge-success' : 'badge-danger'
-                        }`}>
-                          {auction.status === 'active' ? 'Active' : bid.isWinningBid ? 'Won ✓' : 'Lost'}
+                        <span className={`badge ${badge.className}`}>
+                          {badge.label}
                         </span>
                         <Link href={`/auctions/${auction.id}`} aria-label={`View ${auction.title}`} className="text-gray-300 hover:text-indigo-500 transition-colors">
                           <ArrowRight className="w-4 h-4" />
