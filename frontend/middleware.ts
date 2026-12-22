@@ -23,10 +23,21 @@ function decodeJwtPayload(token: string): DecodedTokenPayload | null {
 }
 
 function buildRedirectUrl(request: NextRequest, pathAndQuery: string): URL {
-  const host = request.headers.get('host');
-  if (host) {
-    const protocol = request.nextUrl.protocol.replace(':', '') || 'http';
-    return new URL(pathAndQuery, `${protocol}://${host}`);
+  const rawProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const protocol =
+    rawProto === 'https' || rawProto === 'http'
+      ? rawProto
+      : request.nextUrl.protocol.replace(':', '') || 'http';
+
+  const rawHost = (request.headers.get('x-forwarded-host') || request.headers.get('host') || '')
+    .split(',')[0]
+    .trim();
+  const isSafeHost =
+    /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost) ||
+    /^\[[0-9a-f:]+\](?::\d{1,5})?$/i.test(rawHost);
+
+  if (rawHost && isSafeHost) {
+    return new URL(pathAndQuery, `${protocol}://${rawHost}`);
   }
   return new URL(pathAndQuery, request.url);
 }

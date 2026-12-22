@@ -6,6 +6,7 @@ import {
   UseGuards,
   Req,
   Res,
+  ForbiddenException,
   HttpCode,
   HttpStatus,
   Optional,
@@ -32,6 +33,7 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { ResendOtpDto } from './dto/resend-otp.dto';
 import { GoogleExchangeDto } from './dto/google-exchange.dto';
 import { getCookieFromRequest } from '../common/utils/cookie.util';
+import { parseAllowedOrigins } from '../common/utils/cors.util';
 
 const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -92,6 +94,49 @@ export class AuthController {
 
   private clearRefreshCookie(res: Response) {
     res.clearCookie('refreshToken', this.getRefreshCookieOptions());
+  }
+
+  private assertAllowedCookieOrigin(req: Request) {
+    const originHeader = req.headers?.origin;
+    const refererHeader = req.headers?.referer;
+    const candidateRaw =
+      typeof originHeader === 'string' && originHeader.trim().length > 0
+        ? originHeader.trim()
+        : typeof refererHeader === 'string' && refererHeader.trim().length > 0
+          ? refererHeader.trim()
+          : null;
+
+    if (!candidateRaw) {
+      return;
+    }
+
+    const frontendUrl =
+      this.configService?.get<string>('FRONTEND_URL') ||
+      process.env.FRONTEND_URL ||
+      'http://localhost:3000';
+    const extraOrigins =
+      this.configService?.get<string>('CORS_ORIGINS') || process.env.CORS_ORIGINS || '';
+    const backendUrl =
+      this.configService?.get<string>('BACKEND_URL') || process.env.BACKEND_URL || '';
+
+    const allowedOrigins = new Set(
+      parseAllowedOrigins(frontendUrl, [extraOrigins, backendUrl].filter(Boolean).join(',')),
+    );
+
+    let candidateOrigin: string;
+    if (typeof originHeader === 'string' && originHeader.trim().length > 0) {
+      candidateOrigin = originHeader.trim().replace(/\/+$/, '');
+    } else {
+      try {
+        candidateOrigin = new URL(candidateRaw).origin.replace(/\/+$/, '');
+      } catch {
+        throw new ForbiddenException('Invalid request origin');
+      }
+    }
+
+    if (!allowedOrigins.has(candidateOrigin)) {
+      throw new ForbiddenException('Invalid request origin');
+    }
   }
 
   /** POST /auth/register */
@@ -166,7 +211,11 @@ export class AuthController {
     @Body() dto: RefreshTokenDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const refreshToken = getCookieFromRequest(req, 'refreshToken') || dto?.refreshToken;
+    const cookieRefreshToken = getCookieFromRequest(req, 'refreshToken');
+    if (cookieRefreshToken) {
+      this.assertAllowedCookieOrigin(req);
+    }
+    const refreshToken = cookieRefreshToken || dto?.refreshToken;
     if (!refreshToken) {
       throw new UnauthorizedException('Refresh token is missing');
     }

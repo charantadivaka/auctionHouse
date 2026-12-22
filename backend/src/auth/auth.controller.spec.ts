@@ -11,7 +11,7 @@ jest.mock('@nestjs/swagger', () => {
 });
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
@@ -84,6 +84,40 @@ describe('AuthController (HttpOnly refresh cookies)', () => {
 
     await expect(controller.refresh(req, {}, res)).rejects.toThrow(UnauthorizedException);
     expect(authService.refreshTokens).not.toHaveBeenCalled();
+  });
+
+  it('refresh() rejects cookie-based requests from disallowed Origin or Referer headers', async () => {
+    const prevFrontend = process.env.FRONTEND_URL;
+    process.env.FRONTEND_URL = 'https://app.example.com';
+    try {
+      const badOriginReq: any = {
+        headers: { cookie: 'refreshToken=refresh-1', origin: 'https://evil.example.com' },
+      };
+      const res: any = { cookie: jest.fn() };
+      await expect(controller.refresh(badOriginReq, {}, res)).rejects.toThrow(ForbiddenException);
+
+      const badRefererReq: any = {
+        headers: {
+          cookie: 'refreshToken=refresh-1',
+          referer: 'https://evil.example.com/attack.html',
+        },
+      };
+      await expect(controller.refresh(badRefererReq, {}, res)).rejects.toThrow(ForbiddenException);
+
+      authService.refreshTokens.mockResolvedValueOnce({
+        token: 'access-ok',
+        refreshToken: 'refresh-ok',
+      });
+      const goodOriginReq: any = {
+        headers: { cookie: 'refreshToken=refresh-1', origin: 'https://app.example.com' },
+      };
+      await expect(controller.refresh(goodOriginReq, {}, res)).resolves.toEqual({
+        token: 'access-ok',
+      });
+    } finally {
+      if (prevFrontend === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = prevFrontend;
+    }
   });
 
   it('logout() clears HttpOnly refreshToken cookie and revokes DB session', async () => {
