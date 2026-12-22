@@ -42,7 +42,7 @@ describe('BidsService', () => {
     expect(bidsRepo.findAndCount).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { auction: { id: 'auction-1' } },
-        order: { createdAt: 'DESC' },
+        order: { amount: 'DESC', createdAt: 'DESC' },
         skip: 0,
         take: 100,
       }),

@@ -16,7 +16,7 @@ export class BidsService {
     const [bids, total] = await this.bidsRepository.findAndCount({
       where: { auction: { id: auctionId } },
       relations: ['bidder'],
-      order: { createdAt: 'DESC' },
+      order: { amount: 'DESC', createdAt: 'DESC' },
       skip: (safePage - 1) * safeLimit,
       take: safeLimit,
     });

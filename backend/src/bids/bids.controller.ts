@@ -13,7 +13,8 @@ export class BidsController {
 
   @ApiOperation({
     summary: 'Get bid history for an auction',
-    description: 'Returns all bids placed on a given auction, paginated, sorted by time.',
+    description:
+      'Returns all bids placed on a given auction, paginated, sorted by highest amount then time.',
   })
   @ApiParam({ name: 'auctionId', description: 'Auction UUID' })
   @ApiResponse({ status: 200, description: 'Paginated bid list.' })
