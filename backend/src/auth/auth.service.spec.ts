@@ -3,7 +3,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, IsNull } from 'typeorm';
+import { DataSource, IsNull, LessThanOrEqual } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { AuthService } from './auth.service';
@@ -52,6 +52,7 @@ const mockRepo = () => ({
   create: jest.fn((x) => x),
   save: jest.fn((x) => Promise.resolve({ ...x, id: 'user-1' })),
   update: jest.fn().mockResolvedValue(undefined),
+  delete: jest.fn().mockResolvedValue({ affected: 0 }),
 });
 
 const mockJwtService = () => ({
@@ -742,6 +743,20 @@ describe('AuthService', () => {
         },
       );
       expect(res.user.isEmailVerified).toBe(true);
+    });
+  });
+
+  describe('cleanupExpiredRefreshTokens', () => {
+    it('deletes expired refresh token rows up to the given cutoff timestamp', async () => {
+      const cutoff = new Date('2026-01-01T00:00:00.000Z');
+      refreshTokensRepo.delete.mockResolvedValueOnce({ affected: 4 });
+
+      const removed = await service.cleanupExpiredRefreshTokens(cutoff);
+
+      expect(removed).toBe(4);
+      expect(refreshTokensRepo.delete).toHaveBeenCalledWith({
+        expiresAt: LessThanOrEqual(cutoff),
+      });
     });
   });
 });

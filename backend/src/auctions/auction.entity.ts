@@ -42,7 +42,7 @@ export enum PaymentStatus {
 }
 
 @Entity('auctions')
-@Index(['status', 'endTime'])
+@Index('IDX_auctions_status_endTime', ['status', 'endTime'])
 // BUG-23: Index createdAt for efficient ORDER BY in default listing sort
 @Index('idx_auction_created_at', ['createdAt'])
 @Index('idx_auction_creator_status', ['creator', 'status'])

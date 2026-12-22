@@ -50,9 +50,11 @@ import { RedisModule } from './common/redis/redis.module';
         password: config.get<string>('DB_PASSWORD', 'postgres'),
         database: config.get<string>('DB_NAME', 'auction_house'),
         autoLoadEntities: true,
-        synchronize: config.get<string>('NODE_ENV') !== 'production',
+        synchronize:
+          config.get<string>('DB_SYNCHRONIZE') === 'true' &&
+          config.get<string>('NODE_ENV') !== 'production',
         migrations: [join(__dirname, 'migrations/*{.ts,.js}')],
-        migrationsRun: config.get<string>('NODE_ENV') === 'production',
+        migrationsRun: config.get<string>('DB_MIGRATIONS_RUN', 'true') !== 'false',
       }),
     }),
     BullModule.forRootAsync({

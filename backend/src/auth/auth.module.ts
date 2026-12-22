@@ -3,8 +3,10 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { BullModule } from '@nestjs/bullmq';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { AuthProcessor } from './auth.processor';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { GoogleOAuthConfiguredGuard, GoogleStrategy } from './strategies/google.strategy';
 import { User } from '../users/user.entity';
@@ -14,6 +16,7 @@ import { MailModule } from '../mail/mail.module';
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, RefreshToken]),
+    BullModule.registerQueue({ name: 'auth' }),
     MailModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
@@ -31,7 +34,7 @@ import { MailModule } from '../mail/mail.module';
       },
     }),
   ],
-  providers: [AuthService, JwtStrategy, GoogleStrategy, GoogleOAuthConfiguredGuard],
+  providers: [AuthService, AuthProcessor, JwtStrategy, GoogleStrategy, GoogleOAuthConfiguredGuard],
   controllers: [AuthController],
   exports: [JwtModule, PassportModule],
 })

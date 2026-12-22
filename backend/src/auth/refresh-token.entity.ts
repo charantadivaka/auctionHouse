@@ -12,6 +12,7 @@ import { User } from '../users/user.entity';
 @Entity('refresh_tokens')
 @Index('idx_refresh_tokens_user_id', ['userId'])
 @Index('idx_refresh_tokens_family_id', ['familyId'])
+@Index('idx_refresh_tokens_expires_at', ['expiresAt'])
 export class RefreshToken {
   @PrimaryColumn('uuid')
   id: string;
