@@ -6,6 +6,8 @@ import { BadRequestException } from '@nestjs/common';
 import { AdminService } from './admin.service';
 import { User, UserRole } from '../users/user.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
+import { Bid } from '../bids/bid.entity';
+import { NotificationType } from '../notifications/notification.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
@@ -31,7 +33,7 @@ describe('AdminService (P1 guards)', () => {
     remove: jest.fn().mockResolvedValue(null),
   };
 
-  const dataSource = {
+  const dataSource: { createQueryRunner: jest.Mock; getRepository?: jest.Mock } = {
     createQueryRunner: jest.fn(),
   };
 
@@ -49,8 +51,15 @@ describe('AdminService (P1 guards)', () => {
     server: { in: jest.fn().mockReturnThis(), disconnectSockets: jest.fn() },
   };
 
+  const notificationsService: { create: jest.Mock } = {
+    create: jest.fn((userId, type, message, relatedAuctionId) =>
+      Promise.resolve({ id: `notif-${userId}`, userId, type, message, relatedAuctionId }),
+    ),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
+    dataSource.getRepository = undefined;
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AdminService,
@@ -58,7 +67,7 @@ describe('AdminService (P1 guards)', () => {
         { provide: getRepositoryToken(Auction), useValue: auctionsRepo },
         { provide: DataSource, useValue: dataSource },
         { provide: getQueueToken('auctions'), useValue: queue },
-        { provide: NotificationsService, useValue: { create: jest.fn() } },
+        { provide: NotificationsService, useValue: notificationsService },
         { provide: NotificationsGateway, useValue: notificationsGateway },
         { provide: AuctionsGateway, useValue: auctionsGateway },
         { provide: 'REDIS_CLIENT', useValue: redis },
@@ -219,5 +228,77 @@ describe('AdminService (P1 guards)', () => {
     expect(callArg.where).toBeUndefined();
     expect(callArg.skip).toBe(0);
     expect(callArg.take).toBe(20);
+  });
+
+  it('notifies creator and all distinct active bidders when cancelling an auction', async () => {
+    const endTime = new Date(Date.now() + 60_000);
+    const activeAuction = {
+      id: 'auction-2',
+      title: 'Vintage Camera',
+      status: AuctionStatus.ACTIVE,
+      endTime,
+      creator: { id: 'seller-1', name: 'Seller' },
+    };
+    const qr = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValue(activeAuction),
+        save: jest.fn((_e, entity) => Promise.resolve(entity)),
+      },
+    };
+    dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+    const qb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([{ bidderId: 'bidder-1' }, { bidderId: 'bidder-2' }]),
+    };
+    const bidRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
+    dataSource.getRepository = jest.fn((entity) => (entity === Bid ? bidRepo : undefined));
+
+    notificationsService.create
+      .mockResolvedValueOnce({ id: 'notif-seller' })
+      .mockRejectedValueOnce(new Error('transient error'))
+      .mockResolvedValueOnce({ id: 'notif-bidder-2' });
+
+    await service.cancelAuction('auction-2');
+
+    expect(qb.select).toHaveBeenCalledWith('DISTINCT bid.bidderId', 'bidderId');
+    expect(qb.where).toHaveBeenCalledWith('bid.auctionId = :auctionId', {
+      auctionId: 'auction-2',
+    });
+    expect(qb.andWhere).toHaveBeenCalledWith('bid.bidderId != :creatorId', {
+      creatorId: 'seller-1',
+    });
+
+    expect(notificationsService.create).toHaveBeenCalledWith(
+      'seller-1',
+      NotificationType.AUCTION_ENDING,
+      'Your auction "Vintage Camera" was cancelled by an administrator.',
+      'auction-2',
+    );
+    expect(notificationsService.create).toHaveBeenCalledWith(
+      'bidder-1',
+      NotificationType.AUCTION_LOST,
+      'The auction "Vintage Camera" you bid on was cancelled by an administrator.',
+      'auction-2',
+    );
+    expect(notificationsService.create).toHaveBeenCalledWith(
+      'bidder-2',
+      NotificationType.AUCTION_LOST,
+      'The auction "Vintage Camera" you bid on was cancelled by an administrator.',
+      'auction-2',
+    );
+    expect(notificationsGateway.sendNotificationToUser).toHaveBeenCalledWith('seller-1', {
+      id: 'notif-seller',
+    });
+    expect(notificationsGateway.sendNotificationToUser).toHaveBeenCalledWith('bidder-2', {
+      id: 'notif-bidder-2',
+    });
   });
 });

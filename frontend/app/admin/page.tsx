@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiErrorMessage } from '@/lib/api';
 import Navbar from '@/components/Navbar';
-import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle, Search, ArrowRight } from 'lucide-react';
+import { Users, Package, Activity, DollarSign, Shield, Ban, CheckCircle, XCircle, Search, ArrowRight, AlertTriangle } from 'lucide-react';
 import Link from 'next/link';
 import { getImageUrl } from '@/lib/media';
 import toast from 'react-hot-toast';
@@ -40,7 +40,11 @@ export default function AdminDashboard() {
   const [auctionsPage, setAuctionsPage] = useState(1);
   const [auctionsTotal, setAuctionsTotal] = useState(0);
   const [auctionsTotalPages, setAuctionsTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [auctionsLoading, setAuctionsLoading] = useState(true);
+  const [pendingCancelAuction, setPendingCancelAuction] = useState<Auction | null>(null);
+  const [cancellingAuctionId, setCancellingAuctionId] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
@@ -58,34 +62,76 @@ export default function AdminDashboard() {
     }
   }, [user, authLoading, router]);
 
-  const fetchAdminData = useCallback(async () => {
+  useEffect(() => {
+    if (!pendingCancelAuction || cancellingAuctionId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingCancelAuction(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [pendingCancelAuction, cancellingAuctionId]);
+
+  const fetchStats = useCallback(async () => {
     if (!user || user.role !== 'admin') return;
+    setStatsLoading(true);
+    try {
+      const statsRes = await api.get('/admin/stats');
+      setStats(statsRes.data);
+    } catch (err: any) {
+      console.error('Failed to load admin stats', err);
+      toast.error(getApiErrorMessage(err, 'Failed to load admin stats'));
+    } finally {
+      setStatsLoading(false);
+    }
+  }, [user]);
+
+  const fetchUsers = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    setUsersLoading(true);
     try {
       const searchParam = debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : '';
-      const statusParam = auctionStatusFilter === 'all' ? '' : `status=${auctionStatusFilter}&`;
-      const [statsRes, usersRes, auctionsRes] = await Promise.all([
-        api.get('/admin/stats'),
-        api.get(`/admin/users?page=${usersPage}&limit=20${searchParam}`),
-        api.get(`/auctions?${statusParam}page=${auctionsPage}&limit=10`),
-      ]);
-      setStats(statsRes.data);
+      const usersRes = await api.get(`/admin/users?page=${usersPage}&limit=20${searchParam}`);
       setUsers(usersRes.data.data || []);
       setUsersTotal(usersRes.data.total ?? 0);
       setUsersTotalPages(usersRes.data.totalPages || 1);
+    } catch (err: any) {
+      console.error('Failed to load users', err);
+      toast.error(getApiErrorMessage(err, 'Failed to load users'));
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [user, usersPage, debouncedSearch]);
+
+  const fetchAuctions = useCallback(async () => {
+    if (!user || user.role !== 'admin') return;
+    setAuctionsLoading(true);
+    try {
+      const statusParam = auctionStatusFilter === 'all' ? '' : `status=${auctionStatusFilter}&`;
+      const auctionsRes = await api.get(`/auctions?${statusParam}page=${auctionsPage}&limit=10`);
       setAuctions(auctionsRes.data.data || []);
       setAuctionsTotal(auctionsRes.data.total ?? 0);
       setAuctionsTotalPages(auctionsRes.data.totalPages || 1);
     } catch (err: any) {
-      console.error('Failed to load admin data', err);
-      toast.error(getApiErrorMessage(err, 'Failed to load admin dashboard data'));
+      console.error('Failed to load auctions', err);
+      toast.error(getApiErrorMessage(err, 'Failed to load auctions'));
     } finally {
-      setLoading(false);
+      setAuctionsLoading(false);
     }
-  }, [user, usersPage, auctionsPage, auctionStatusFilter, debouncedSearch]);
+  }, [user, auctionsPage, auctionStatusFilter]);
 
   useEffect(() => {
-    fetchAdminData();
-  }, [fetchAdminData]);
+    fetchStats();
+  }, [fetchStats]);
+
+  useEffect(() => {
+    fetchUsers();
+  }, [fetchUsers]);
+
+  useEffect(() => {
+    fetchAuctions();
+  }, [fetchAuctions]);
 
   const toggleUserStatus = async (userId: string) => {
     try {
@@ -97,22 +143,28 @@ export default function AdminDashboard() {
     }
   };
 
-  const cancelAuction = async (auctionId: string) => {
-    if (!confirm('Cancel this auction? This cannot be undone.')) return;
+  const confirmCancelAuction = async () => {
+    if (!pendingCancelAuction || cancellingAuctionId) return;
+    const auctionId = pendingCancelAuction.id;
+    setCancellingAuctionId(auctionId);
     try {
       await api.patch(`/admin/auctions/${auctionId}/cancel`);
       toast.success('Auction cancelled');
+      setPendingCancelAuction(null);
       if (auctions.length === 1 && auctionsPage > 1) {
         setAuctionsPage(p => Math.max(1, p - 1));
+        await fetchStats();
       } else {
-        await fetchAdminData();
+        await Promise.all([fetchStats(), fetchAuctions()]);
       }
     } catch (err: any) {
       toast.error(getApiErrorMessage(err, 'Failed to cancel auction'));
+    } finally {
+      setCancellingAuctionId(null);
     }
   };
 
-  if (authLoading || loading || !user || user.role !== 'admin') {
+  if (authLoading || !user || user.role !== 'admin') {
     return (
       <div className="min-h-screen bg-gray-50">
         <Navbar />
@@ -145,10 +197,10 @@ export default function AdminDashboard() {
 
         {/* Stats */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <StatCard icon={Users}    label="Total Users"      value={stats?.totalUsers}    color="bg-blue-100 text-blue-600" />
-          <StatCard icon={Package}  label="Total Auctions"   value={stats?.totalAuctions} color="bg-indigo-100 text-indigo-600" />
-          <StatCard icon={Activity} label="Active Auctions"  value={stats?.activeAuctions}color="bg-green-100 text-green-600" />
-          <StatCard icon={DollarSign} label="Sold Auctions"  value={stats?.soldAuctions}  color="bg-purple-100 text-purple-600" />
+          <StatCard icon={Users}    label="Total Users"      value={statsLoading && !stats ? '—' : stats?.totalUsers}    color="bg-blue-100 text-blue-600" />
+          <StatCard icon={Package}  label="Total Auctions"   value={statsLoading && !stats ? '—' : stats?.totalAuctions} color="bg-indigo-100 text-indigo-600" />
+          <StatCard icon={Activity} label="Active Auctions"  value={statsLoading && !stats ? '—' : stats?.activeAuctions}color="bg-green-100 text-green-600" />
+          <StatCard icon={DollarSign} label="Sold Auctions"  value={statsLoading && !stats ? '—' : stats?.soldAuctions}  color="bg-purple-100 text-purple-600" />
         </div>
 
         {/* Tabs */}
@@ -227,9 +279,13 @@ export default function AdminDashboard() {
                   ))}
                 </tbody>
               </table>
-              {users.length === 0 && (
+              {usersLoading && users.length === 0 ? (
+                <div className="py-12 flex justify-center">
+                  <div className="w-6 h-6 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
+                </div>
+              ) : users.length === 0 ? (
                 <div className="py-12 text-center text-sm text-gray-400">No users found.</div>
-              )}
+              ) : null}
             </div>
             {usersTotalPages > 1 && (
               <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-between">
@@ -328,7 +384,8 @@ export default function AdminDashboard() {
                       <td className="px-6 py-4">
                         {(a.status === 'active' || a.status === 'pending') ? (
                           <button
-                            onClick={() => cancelAuction(a.id)}
+                            type="button"
+                            onClick={() => setPendingCancelAuction(a)}
                             className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
                           >
                             <XCircle className="w-3.5 h-3.5" /> Cancel
@@ -341,7 +398,11 @@ export default function AdminDashboard() {
                   ))}
                 </tbody>
               </table>
-              {auctions.length === 0 && (
+              {auctionsLoading && auctions.length === 0 ? (
+                <div className="py-12 flex justify-center">
+                  <div className="w-6 h-6 rounded-full border-2 border-indigo-600 border-t-transparent animate-spin" />
+                </div>
+              ) : auctions.length === 0 ? (
                 <div className="py-12 text-center text-sm text-gray-400">
                   {auctionStatusFilter === 'pending'
                     ? 'No pending auctions.'
@@ -349,7 +410,7 @@ export default function AdminDashboard() {
                       ? 'No active auctions.'
                       : 'No auctions found.'}
                 </div>
-              )}
+              ) : null}
             </div>
             {auctionsTotalPages > 1 && (
               <div className="px-6 py-4 border-t border-gray-100 flex items-center justify-between">
@@ -373,6 +434,60 @@ export default function AdminDashboard() {
           </div>
         )}
       </main>
+
+      {pendingCancelAuction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cancel-auction-title"
+          aria-describedby="cancel-auction-description"
+          onClick={() => {
+            if (!cancellingAuctionId) setPendingCancelAuction(null);
+          }}
+        >
+          <div
+            className="card max-w-md w-full p-6 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h2 id="cancel-auction-title" className="text-lg font-bold text-gray-900">
+                  Cancel auction?
+                </h2>
+                <p id="cancel-auction-description" className="text-sm text-gray-600 mt-1">
+                  Are you sure you want to cancel{' '}
+                  <span className="font-semibold text-gray-900">
+                    &ldquo;{pendingCancelAuction.title}&rdquo;
+                  </span>
+                  ? Active bidders and the seller will be notified. This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingCancelAuction(null)}
+                disabled={Boolean(cancellingAuctionId)}
+                className="btn-secondary px-4 py-2 text-sm disabled:opacity-50"
+              >
+                Keep Auction
+              </button>
+              <button
+                type="button"
+                onClick={confirmCancelAuction}
+                disabled={Boolean(cancellingAuctionId)}
+                className="px-4 py-2 rounded-xl text-sm font-semibold bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-50"
+              >
+                {cancellingAuctionId ? 'Cancelling...' : 'Yes, Cancel Auction'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { Queue } from 'bullmq';
 import { User, UserRole } from '../users/user.entity';
 import { RefreshToken } from '../auth/refresh-token.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
+import { Bid } from '../bids/bid.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
@@ -194,6 +195,38 @@ export class AdminService {
         this.notificationsGateway.sendNotificationToUser(saved.creator.id, notif);
       } catch {
         // Notification failure should not block admin action
+      }
+    }
+
+    if (typeof this.dataSource?.getRepository === 'function') {
+      try {
+        const qb = this.dataSource
+          .getRepository(Bid)
+          .createQueryBuilder('bid')
+          .select('DISTINCT bid.bidderId', 'bidderId')
+          .where('bid.auctionId = :auctionId', { auctionId: saved.id });
+
+        if (saved.creator?.id) {
+          qb.andWhere('bid.bidderId != :creatorId', { creatorId: saved.creator.id });
+        }
+
+        const bidderRows: Array<{ bidderId: string }> = await qb.getRawMany();
+        for (const row of bidderRows) {
+          if (!row.bidderId) continue;
+          try {
+            const bidderNotif = await this.notificationsService.create(
+              row.bidderId,
+              NotificationType.AUCTION_LOST,
+              `The auction "${saved.title}" you bid on was cancelled by an administrator.`,
+              saved.id,
+            );
+            this.notificationsGateway.sendNotificationToUser(row.bidderId, bidderNotif);
+          } catch {
+            // Individual bidder notification failure should not skip remaining bidders
+          }
+        }
+      } catch {
+        // Notification query failure should not block admin action
       }
     }
   }
