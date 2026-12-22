@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useCallback } from 'react';
+import { Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '@/lib/api';
 import Navbar from '@/components/Navbar';
 import Link from 'next/link';
@@ -11,7 +11,7 @@ import CountdownTimer from '@/components/CountdownTimer';
 import { socketManager } from '@/lib/socket';
 import { getImageUrl, isNextImageSafe } from '@/lib/media';
 import { useSharedNow } from '@/lib/clock';
-import type { Auction } from '@/lib/types';
+import type { Auction, Category } from '@/lib/types';
 import toast from 'react-hot-toast';
 
 const CONDITIONS: Record<string, string> = {
@@ -27,7 +27,10 @@ function AuctionCard({ auction }: { auction: Auction }) {
   const imageSrc = auction.images?.length > 0 ? getImageUrl(auction.images[0]) : '';
 
   return (
-    <div className="card group hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 overflow-hidden flex flex-col">
+    <Link
+      href={`/auctions/${auction.id}`}
+      className="card group hover:shadow-xl hover:-translate-y-0.5 transition-all duration-300 overflow-hidden flex flex-col"
+    >
       <div className="relative aspect-[4/3] bg-gray-100 overflow-hidden">
         {imageSrc ? (
           isNextImageSafe(imageSrc) ? (
@@ -106,21 +109,23 @@ function AuctionCard({ auction }: { auction: Auction }) {
             </p>
           </div>
 
-          <Link
-            href={`/auctions/${auction.id}`}
-            className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-3 py-2 rounded-lg transition-colors"
-          >
+          <span className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 group-hover:text-indigo-800 bg-indigo-50 group-hover:bg-indigo-100 px-3 py-2 rounded-lg transition-colors">
             Bid Now <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
+          </span>
         </div>
 
-        {auction.viewCount > 0 && (
-          <div className="mt-2 flex items-center gap-1 text-xs text-gray-400">
-            <Eye className="w-3 h-3" /> {auction.viewCount} views
-          </div>
-        )}
+        <div className="mt-2 flex items-center gap-3 text-xs text-gray-400">
+          <span>
+            {auction.bidsCount ?? 0} {auction.bidsCount === 1 ? 'bid' : 'bids'}
+          </span>
+          {auction.viewCount > 0 && (
+            <span className="flex items-center gap-1">
+              <Eye className="w-3 h-3" aria-hidden="true" /> {auction.viewCount} views
+            </span>
+          )}
+        </div>
       </div>
-    </div>
+    </Link>
   );
 }
 
@@ -137,7 +142,7 @@ function HomeContent() {
   const searchParams = useSearchParams();
   const search = searchParams.get('search') || '';
 
-  const [auctions, setAuctions] = useState<any[]>([]);
+  const [auctions, setAuctions] = useState<Auction[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -145,8 +150,9 @@ function HomeContent() {
   const [sort, setSort] = useState('newest');
   const [statusFilter, setStatusFilter] = useState<'active' | 'pending'>('active');
   const [auctionType, setAuctionType] = useState('');
-  const [categories, setCategories] = useState<any[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState('');
+  const prevSearchRef = useRef(search);
 
   const fetchCategories = async () => {
     try {
@@ -187,12 +193,17 @@ function HomeContent() {
   }, [page, search, sort, auctionType, selectedCategory, statusFilter]);
 
   useEffect(() => { fetchCategories(); }, []);
-  useEffect(() => { setPage(1); }, [search]);
   useEffect(() => {
+    if (prevSearchRef.current !== search && page !== 1) {
+      setPage(1);
+      return;
+    }
+    prevSearchRef.current = search;
+
     const controller = new AbortController();
     fetchAuctions(controller.signal);
     return () => controller.abort();
-  }, [fetchAuctions]);
+  }, [fetchAuctions, search, page]);
 
   // Real-time WebSockets updates
   const visibleAuctionIds = auctions.map(a => a.id).join(',');
@@ -224,6 +235,10 @@ function HomeContent() {
           ...newAuctions[index],
           currentPrice: updatedAuction.currentPrice,
           endTime: updatedAuction.endTime,
+          bidsCount:
+            typeof updatedAuction.bidsCount === 'number'
+              ? updatedAuction.bidsCount
+              : (newAuctions[index].bidsCount ?? 0) + 1,
         };
         return newAuctions;
       });
