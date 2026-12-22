@@ -105,7 +105,7 @@ export class AuctionsController {
     description: 'Places a bid via REST. Emits real-time WebSocket event to all room participants.',
   })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
-  @ApiResponse({ status: 200, description: 'Bid placed successfully.' })
+  @ApiResponse({ status: 201, description: 'Bid placed successfully.' })
   @ApiResponse({ status: 400, description: 'Invalid bid amount or auction not active.' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/bid')

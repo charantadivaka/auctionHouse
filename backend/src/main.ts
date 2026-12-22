@@ -86,10 +86,15 @@ async function bootstrap() {
       .addTag('auth', 'Authentication & authorization')
       .addTag('auctions', 'Auction management & bidding')
       .addTag('bids', 'Bid history')
+      .addTag('categories', 'Auction categories')
+      .addTag('chat', 'Live auction chat messages')
       .addTag('users', 'User profiles & social features')
       .addTag('notifications', 'User notifications')
+      .addTag('ratings', 'Seller ratings & reviews')
       .addTag('watchlist', 'Auction watchlist')
+      .addTag('uploads', 'Media uploads')
       .addTag('admin', 'Admin-only operations')
+      .addTag('health', 'Service health checks')
       .build();
 
     const document = SwaggerModule.createDocument(app, swaggerConfig);
