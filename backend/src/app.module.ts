@@ -22,6 +22,7 @@ import { MailModule } from './mail/mail.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './common/redis/redis.module';
+import { OutboxModule } from './outbox/outbox.module';
 import { validateEnv } from './common/utils/env.util';
 
 @Module({
@@ -93,6 +94,7 @@ import { validateEnv } from './common/utils/env.util';
     MailModule,
     UploadsModule,
     HealthModule,
+    OutboxModule,
   ],
   providers: [
     {

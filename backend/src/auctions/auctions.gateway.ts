@@ -111,7 +111,7 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
   @SubscribeMessage('placeBid')
   async handlePlaceBid(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { auctionId: string; amount: number },
+    @MessageBody() data: { auctionId: string; amount: number; idempotencyKey?: string },
   ) {
     if (!client.data.user) {
       client.emit('bidError', { message: 'You must be logged in to bid' });
@@ -147,19 +147,25 @@ export class AuctionsGateway implements OnGatewayConnection, OnGatewayDisconnect
       typeof data.amount !== 'number' ||
       !isFinite(data.amount) ||
       data.amount <= 0 ||
-      data.amount > 99_999_999.99
+      data.amount > 99_999_999.99 ||
+      (data.idempotencyKey !== undefined && typeof data.idempotencyKey !== 'string')
     ) {
       client.emit('bidError', { message: 'Invalid auction ID or bid amount' });
       return;
     }
 
     try {
-      const updatedAuction = await this.auctionsService.placeBid(
+      const { auction: updatedAuction, replayed } = await this.auctionsService.placeBidWithMeta(
         data.auctionId,
         client.data.user.sub, // Using sub (userId) from JWT, not from client payload
         data.amount,
+        { idempotencyKey: data.idempotencyKey },
       );
-      this.server.to(`auction-${data.auctionId}`).emit('bidPlaced', updatedAuction);
+      if (replayed) {
+        client.emit('bidPlaced', updatedAuction);
+      } else {
+        this.server.to(`auction-${data.auctionId}`).emit('bidPlaced', updatedAuction);
+      }
     } catch (error: any) {
       client.emit('bidError', { message: error.message });
     }

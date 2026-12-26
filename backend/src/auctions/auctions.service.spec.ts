@@ -2,9 +2,15 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { getQueueToken } from '@nestjs/bullmq';
 import { DataSource } from 'typeorm';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
+import { IdempotencyKey } from '../bids/idempotency-key.entity';
 import { User } from '../users/user.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
@@ -1202,6 +1208,193 @@ describe('AuctionsService', () => {
           jobId: `auction-auction-1-${extendedEnd.getTime()}`,
         }),
       );
+    });
+  });
+
+  describe('placeBidWithMeta() idempotency', () => {
+    it('rejects blank or invalid idempotency keys before opening a transaction', async () => {
+      await expect(
+        service.placeBidWithMeta('auction-1', 'bidder-1', 100, { idempotencyKey: '   ' }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.placeBidWithMeta('auction-1', 'bidder-1', 100, {
+          idempotencyKey: 'bad key with spaces',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
+    });
+
+    it('stores the idempotency record inside the transaction on the first bid', async () => {
+      const manualAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(manualAuction)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null),
+          delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(manualAuction);
+
+      const res = await service.placeBidWithMeta('auction-1', 'bidder-1', 100, {
+        idempotencyKey: 'bid-key-001',
+      });
+
+      expect(res.replayed).toBe(false);
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        IdempotencyKey,
+        expect.objectContaining({
+          userId: 'bidder-1',
+          scope: 'place_bid',
+          key: 'bid-key-001',
+          auctionId: 'auction-1',
+        }),
+      );
+      expect(qr.commitTransaction).toHaveBeenCalled();
+    });
+
+    it('replays cached response without creating a second bid or sending notifications', async () => {
+      const manualAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+      });
+      const cachedPayload = { id: 'auction-1', currentPrice: 100, bidsCount: 1 };
+      const hash = (service as any).hashPlaceBidRequest('auction-1', 10000);
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(manualAuction)
+            .mockResolvedValueOnce({
+              requestHash: hash,
+              responsePayload: cachedPayload,
+            }),
+          delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const res = await service.placeBidWithMeta('auction-1', 'bidder-1', 100, {
+        idempotencyKey: 'bid-key-001',
+      });
+
+      expect(res).toEqual({ auction: cachedPayload, replayed: true });
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.manager.save).not.toHaveBeenCalled();
+      expect(notificationsService.create).not.toHaveBeenCalled();
+    });
+
+    it('throws ConflictException when reusing an idempotency key with a different bid amount', async () => {
+      const manualAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(manualAuction)
+            .mockResolvedValueOnce({
+              requestHash: 'different-request-hash',
+              responsePayload: { id: 'auction-1' },
+            }),
+          delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(
+        service.placeBidWithMeta('auction-1', 'bidder-1', 150, { idempotencyKey: 'bid-key-001' }),
+      ).rejects.toThrow(ConflictException);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+    });
+
+    it('recovers from 23505 unique race by returning the committed idempotent response', async () => {
+      const manualAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+      });
+      const cachedPayload = { id: 'auction-1', currentPrice: 100, bidsCount: 1 };
+      const hash = (service as any).hashPlaceBidRequest('auction-1', 10000);
+      const uniqueErr = Object.assign(new Error('duplicate key'), { code: '23505' });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(manualAuction)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null),
+          delete: jest.fn().mockResolvedValue({ affected: 0 }),
+          save: jest.fn((entityClass, entity) =>
+            entityClass === IdempotencyKey ? Promise.reject(uniqueErr) : Promise.resolve(entity),
+          ),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      dataSource.getRepository.mockReturnValueOnce({
+        count: jest.fn(),
+        findOneBy: jest.fn(),
+        increment: jest.fn(),
+        findOne: jest.fn().mockResolvedValueOnce({
+          requestHash: hash,
+          responsePayload: cachedPayload,
+        }),
+      } as any);
+
+      const res = await service.placeBidWithMeta('auction-1', 'bidder-1', 100, {
+        idempotencyKey: 'bid-key-race',
+      });
+
+      expect(res).toEqual({ auction: cachedPayload, replayed: true });
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+    });
+
+    it('cleanupExpiredIdempotencyKeys() deletes expired rows and returns affected count', async () => {
+      const deleteMock = jest.fn().mockResolvedValueOnce({ affected: 7 });
+      dataSource.getRepository.mockReturnValueOnce({
+        delete: deleteMock,
+      } as any);
+
+      const deleted = await service.cleanupExpiredIdempotencyKeys();
+      expect(deleted).toBe(7);
+      expect(deleteMock).toHaveBeenCalledTimes(1);
     });
   });
 });

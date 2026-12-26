@@ -4,6 +4,8 @@ import { Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { AuctionsService } from './auctions.service';
 import { AuctionsGateway } from './auctions.gateway';
 
+export const IDEMPOTENCY_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+
 @Processor('auctions')
 export class AuctionProcessor extends WorkerHost implements OnApplicationBootstrap {
   private readonly logger = new Logger(AuctionProcessor.name);
@@ -22,6 +24,11 @@ export class AuctionProcessor extends WorkerHost implements OnApplicationBootstr
         'reconcile-auctions-sweeper',
         { every: 30_000 },
         { name: 'reconcileAuctions', data: {} },
+      );
+      await this.auctionsQueue.upsertJobScheduler(
+        'cleanup-expired-idempotency-keys',
+        { every: IDEMPOTENCY_CLEANUP_INTERVAL_MS },
+        { name: 'cleanupExpiredIdempotencyKeys', data: {} },
       );
       await this.auctionsService.restoreScheduledJobs();
       await this.auctionsQueue.add(
@@ -70,6 +77,11 @@ export class AuctionProcessor extends WorkerHost implements OnApplicationBootstr
           for (const auction of ended) {
             this.auctionsGateway.server.to(`auction-${auction.id}`).emit('auctionEnded', auction);
           }
+        }
+      } else if (job.name === 'cleanupExpiredIdempotencyKeys') {
+        const deleted = await this.auctionsService.cleanupExpiredIdempotencyKeys();
+        if (deleted > 0) {
+          this.logger.log(`Cleaned up ${deleted} expired idempotency key(s)`);
         }
       }
     } catch (error: any) {

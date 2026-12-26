@@ -15,9 +15,10 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let redis: { eval: jest.Mock; get: jest.Mock };
 
   const auctionsService = {
-    placeBid: jest
-      .fn()
-      .mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', currentPrice: 200 }),
+    placeBidWithMeta: jest.fn().mockResolvedValue({
+      auction: { id: '11111111-1111-4111-8111-111111111111', currentPrice: 200 },
+      replayed: false,
+    }),
   };
 
   beforeEach(async () => {
@@ -86,7 +87,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     expect(client.emit).toHaveBeenCalledWith('bidError', {
       message: 'Invalid auction ID or bid amount',
     });
-    expect(auctionsService.placeBid).not.toHaveBeenCalled();
+    expect(auctionsService.placeBidWithMeta).not.toHaveBeenCalled();
   });
 
   it('should rate limit more than 10 bids within 10 seconds via Redis counter', async () => {
@@ -100,13 +101,35 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
       await gateway.handlePlaceBid(client, { auctionId: validUuid, amount: 100 + i });
     }
     expect(redis.eval).toHaveBeenCalledWith(expect.any(String), 1, 'ws_rate:bid:u-rate', '10');
-    expect(auctionsService.placeBid).toHaveBeenCalledTimes(10);
+    expect(auctionsService.placeBidWithMeta).toHaveBeenCalledTimes(10);
 
     await gateway.handlePlaceBid(client, { auctionId: validUuid, amount: 200 });
     expect(client.emit).toHaveBeenCalledWith('bidError', {
       message: 'Too many bid requests. Please slow down.',
     });
-    expect(auctionsService.placeBid).toHaveBeenCalledTimes(10);
+    expect(auctionsService.placeBidWithMeta).toHaveBeenCalledTimes(10);
+  });
+
+  it('should emit replayed idempotent bid only to the requesting socket', async () => {
+    const validUuid = '11111111-1111-4111-8111-111111111111';
+    const cachedAuction = { id: validUuid, currentPrice: 250 };
+    auctionsService.placeBidWithMeta.mockResolvedValueOnce({
+      auction: cachedAuction,
+      replayed: true,
+    });
+    const client: any = { id: 'sock-idem', data: { user: { sub: 'u-1' } }, emit: jest.fn() };
+
+    await gateway.handlePlaceBid(client, {
+      auctionId: validUuid,
+      amount: 250,
+      idempotencyKey: 'ws-key-1',
+    });
+
+    expect(auctionsService.placeBidWithMeta).toHaveBeenCalledWith(validUuid, 'u-1', 250, {
+      idempotencyKey: 'ws-key-1',
+    });
+    expect(client.emit).toHaveBeenCalledWith('bidPlaced', cachedAuction);
+    expect(gateway.server.to).not.toHaveBeenCalled();
   });
 
   it('should reject joining an auction room that does not exist', async () => {
@@ -142,7 +165,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
       message: 'Session expired. Please reconnect.',
     });
     expect(expiredClient.data.user).toBeUndefined();
-    expect(auctionsService.placeBid).not.toHaveBeenCalled();
+    expect(auctionsService.placeBidWithMeta).not.toHaveBeenCalled();
 
     redis.get.mockResolvedValueOnce('1');
     const bannedClient: any = {
@@ -154,6 +177,6 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     expect(bannedClient.emit).toHaveBeenCalledWith('authError', {
       message: 'Account is inactive or suspended',
     });
-    expect(auctionsService.placeBid).not.toHaveBeenCalled();
+    expect(auctionsService.placeBidWithMeta).not.toHaveBeenCalled();
   });
 });

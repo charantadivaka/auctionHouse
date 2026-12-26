@@ -6,17 +6,20 @@ import {
   Param,
   Patch,
   Delete,
+  Headers,
   HttpCode,
   HttpStatus,
   UseGuards,
   Query,
   ParseUUIDPipe,
   Req,
+  Res,
 } from '@nestjs/common';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import {
   ApiTags,
   ApiBearerAuth,
+  ApiHeader,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -105,17 +108,32 @@ export class AuctionsController {
     description: 'Places a bid via REST. Emits real-time WebSocket event to all room participants.',
   })
   @ApiParam({ name: 'id', description: 'Auction UUID' })
-  @ApiResponse({ status: 201, description: 'Bid placed successfully.' })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description: 'Optional client-generated key (1-128 chars) to safely retry bid placement.',
+  })
+  @ApiResponse({ status: 201, description: 'Bid placed successfully (or replayed safely).' })
   @ApiResponse({ status: 400, description: 'Invalid bid amount or auction not active.' })
+  @ApiResponse({ status: 409, description: 'Idempotency-Key reused with a different payload.' })
   @UseGuards(JwtAuthGuard)
   @Post(':id/bid')
   async placeBid(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PlaceBidDto,
     @CurrentUser() user: User,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    const updatedAuction = await this.auctionsService.placeBid(id, user.id, dto.amount);
-    if (this.auctionsGateway?.server) {
+    const { auction: updatedAuction, replayed } = await this.auctionsService.placeBidWithMeta(
+      id,
+      user.id,
+      dto.amount,
+      { idempotencyKey },
+    );
+    if (replayed) {
+      res.setHeader('Idempotency-Replayed', 'true');
+    } else if (this.auctionsGateway?.server) {
       this.auctionsGateway.server.to(`auction-${id}`).emit('bidPlaced', updatedAuction);
     }
     return updatedAuction;

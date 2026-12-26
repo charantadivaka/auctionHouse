@@ -6,6 +6,7 @@ export const ApiResponse = noopDecorator;
 export const ApiBearerAuth = noopDecorator;
 export const ApiParam = noopDecorator;
 export const ApiQuery = noopDecorator;
+export const ApiHeader = noopDecorator;
 export const ApiProperty = noopDecorator;
 export const ApiPropertyOptional = noopDecorator;
 export const ApiConsumes = noopDecorator;

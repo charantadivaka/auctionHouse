@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Logger,
   Inject,
@@ -9,9 +10,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Brackets, LessThanOrEqual, MoreThan, In } from 'typeorm';
+import { createHash, randomUUID } from 'crypto';
 import type { Redis } from 'ioredis';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { Bid } from '../bids/bid.entity';
+import { IdempotencyKey } from '../bids/idempotency-key.entity';
 import { User } from '../users/user.entity';
 import { Category } from '../categories/category.entity';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -27,6 +30,14 @@ import { escapeLikePattern } from '../common/utils/sql.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
 const MAX_AUCTION_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
+const PLACE_BID_IDEMPOTENCY_SCOPE = 'place_bid';
+const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:/-]+$/;
+
+export interface PlaceBidResult {
+  auction: Auction;
+  replayed: boolean;
+}
 
 @Injectable()
 export class AuctionsService {
@@ -43,6 +54,29 @@ export class AuctionsService {
 
   private toCents(value: number | string): number {
     return Math.round(Number(value) * 100);
+  }
+
+  private normalizeIdempotencyKey(rawKey?: string): string | null {
+    if (rawKey === undefined || rawKey === null) return null;
+    if (typeof rawKey !== 'string') {
+      throw new BadRequestException('Idempotency-Key must be a string');
+    }
+    const trimmed = rawKey.trim();
+    if (trimmed.length === 0) {
+      throw new BadRequestException('Idempotency-Key cannot be blank');
+    }
+    if (trimmed.length > 128 || !IDEMPOTENCY_KEY_REGEX.test(trimmed)) {
+      throw new BadRequestException(
+        'Idempotency-Key must be 1-128 characters using letters, numbers, or . _ : / -',
+      );
+    }
+    return trimmed;
+  }
+
+  private hashPlaceBidRequest(auctionId: string, amountCents: number): string {
+    return createHash('sha256')
+      .update(`${PLACE_BID_IDEMPOTENCY_SCOPE}:${auctionId}:${amountCents}`)
+      .digest('hex');
   }
 
   async create(createAuctionDto: CreateAuctionDto, creatorId: string): Promise<Auction> {
@@ -548,7 +582,22 @@ export class AuctionsService {
     }
   }
 
-  async placeBid(auctionId: string, bidderId: string, amount: number): Promise<Auction> {
+  async placeBid(
+    auctionId: string,
+    bidderId: string,
+    amount: number,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<Auction> {
+    const { auction } = await this.placeBidWithMeta(auctionId, bidderId, amount, options);
+    return auction;
+  }
+
+  async placeBidWithMeta(
+    auctionId: string,
+    bidderId: string,
+    amount: number,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<PlaceBidResult> {
     if (
       typeof amount !== 'number' ||
       isNaN(amount) ||
@@ -563,6 +612,9 @@ export class AuctionsService {
       throw new BadRequestException('Bid amount can have at most 2 decimal places');
     }
     amount = normalizedAmount;
+    const amountCents = this.toCents(amount);
+    const idempotencyKey = this.normalizeIdempotencyKey(options.idempotencyKey);
+    const requestHash = idempotencyKey ? this.hashPlaceBidRequest(auctionId, amountCents) : null;
 
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -574,6 +626,7 @@ export class AuctionsService {
     let extendedEndTimeMs: number | null = null;
 
     let savedBidSummary: any = null;
+    let committedPayload: any = null;
     try {
       const bidder = await queryRunner.manager.findOne(User, {
         where: { id: bidderId },
@@ -591,6 +644,38 @@ export class AuctionsService {
       });
 
       if (!auction) throw new NotFoundException('Auction not found');
+
+      // Re-check idempotency key AFTER acquiring the auction row lock so concurrent retries
+      // serialize cleanly and return the committed result without placing a second bid.
+      if (idempotencyKey && requestHash) {
+        const now = new Date();
+        await queryRunner.manager.delete(IdempotencyKey, {
+          userId: bidderId,
+          scope: PLACE_BID_IDEMPOTENCY_SCOPE,
+          key: idempotencyKey,
+          expiresAt: LessThanOrEqual(now),
+        });
+        const existingKey = await queryRunner.manager.findOne(IdempotencyKey, {
+          where: {
+            userId: bidderId,
+            scope: PLACE_BID_IDEMPOTENCY_SCOPE,
+            key: idempotencyKey,
+          },
+        });
+        if (existingKey) {
+          if (existingKey.requestHash !== requestHash) {
+            throw new ConflictException(
+              'Idempotency-Key was already used with a different bid request',
+            );
+          }
+          await queryRunner.rollbackTransaction();
+          return {
+            auction: existingKey.responsePayload as unknown as Auction,
+            replayed: true,
+          };
+        }
+      }
+
       if (auction.status !== AuctionStatus.ACTIVE)
         throw new BadRequestException('Auction is not active');
       if (auction.auctionType === AuctionType.TIMED && auction.endTime <= new Date())
@@ -607,7 +692,6 @@ export class AuctionsService {
         relations: ['bidder'],
       });
 
-      const amountCents = this.toCents(amount);
       const currentPriceCents = this.toCents(auction.currentPrice);
       const startingPriceCents = this.toCents(auction.startingPrice);
       const incrementCents = this.toCents(auction.minBidIncrement);
@@ -661,10 +745,50 @@ export class AuctionsService {
         }
       }
 
-      await queryRunner.manager.save(Auction, auction);
+      const savedAuction = await queryRunner.manager.save(Auction, auction);
+
+      if (idempotencyKey && requestHash) {
+        committedPayload = {
+          ...this.sanitizeAuction(savedAuction),
+          latestBid: savedBidSummary,
+        };
+        const record = queryRunner.manager.create(IdempotencyKey, {
+          id: randomUUID(),
+          userId: bidderId,
+          scope: PLACE_BID_IDEMPOTENCY_SCOPE,
+          key: idempotencyKey,
+          auctionId,
+          requestHash,
+          responsePayload: JSON.parse(JSON.stringify(committedPayload)),
+          expiresAt: new Date(Date.now() + IDEMPOTENCY_KEY_TTL_MS),
+        });
+        await queryRunner.manager.save(IdempotencyKey, record);
+      }
+
       await queryRunner.commitTransaction();
-    } catch (error) {
+    } catch (error: any) {
       await queryRunner.rollbackTransaction();
+      const pgCode = error?.driverError?.code || error?.code;
+      if (pgCode === '23505' && idempotencyKey && requestHash) {
+        const existingKey = await this.dataSource.getRepository(IdempotencyKey).findOne({
+          where: {
+            userId: bidderId,
+            scope: PLACE_BID_IDEMPOTENCY_SCOPE,
+            key: idempotencyKey,
+          },
+        });
+        if (existingKey) {
+          if (existingKey.requestHash !== requestHash) {
+            throw new ConflictException(
+              'Idempotency-Key was already used with a different bid request',
+            );
+          }
+          return {
+            auction: existingKey.responsePayload as unknown as Auction,
+            replayed: true,
+          };
+        }
+      }
       throw error;
     } finally {
       await queryRunner.release();
@@ -718,9 +842,19 @@ export class AuctionsService {
     // BUG-02: Use findOneInternal so returning after bid doesn't inflate viewCount
     const sanitized = this.sanitizeAuction(await this.findOneInternal(auctionId));
     return {
-      ...sanitized,
-      latestBid: savedBidSummary,
+      auction: {
+        ...sanitized,
+        latestBid: savedBidSummary,
+      },
+      replayed: false,
     };
+  }
+
+  async cleanupExpiredIdempotencyKeys(): Promise<number> {
+    const result = await this.dataSource
+      .getRepository(IdempotencyKey)
+      .delete({ expiresAt: LessThanOrEqual(new Date()) });
+    return result.affected ?? 0;
   }
 
   async endAuction(auctionId: string, options: { force?: boolean } = {}): Promise<Auction | null> {

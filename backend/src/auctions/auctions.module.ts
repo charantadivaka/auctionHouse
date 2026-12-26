@@ -5,6 +5,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule } from '@nestjs/config';
 
 import { Auction } from './auction.entity';
+import { IdempotencyKey } from '../bids/idempotency-key.entity';
 import { User } from '../users/user.entity';
 import { AuctionsService } from './auctions.service';
 import { AuctionsController } from './auctions.controller';
@@ -14,7 +15,7 @@ import { UploadsModule } from '../uploads/uploads.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Auction, User]),
+    TypeOrmModule.forFeature([Auction, User, IdempotencyKey]),
     BullModule.registerQueue({
       name: 'auctions',
     }),

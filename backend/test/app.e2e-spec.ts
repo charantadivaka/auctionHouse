@@ -24,6 +24,7 @@ describe('API Pipeline & Guards (E2E)', () => {
     findOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
     create: jest.fn(),
     remove: jest.fn().mockResolvedValue(undefined),
+    placeBidWithMeta: jest.fn(),
     markAsPaid: jest.fn().mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       status: 'sold',
@@ -126,5 +127,30 @@ describe('API Pipeline & Guards (E2E)', () => {
       status: 'sold',
       paymentStatus: 'paid',
     });
+  });
+
+  it('POST /auctions/:id/bid forwards Idempotency-Key and skips broadcast on replay', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    const cached = { id: auctionId, currentPrice: 120, bidsCount: 1 };
+    auctionsGatewayServerMock.to.mockClear();
+    auctionsGatewayServerMock.emit.mockClear();
+    auctionsServiceMock.placeBidWithMeta.mockResolvedValueOnce({
+      auction: cached,
+      replayed: true,
+    });
+
+    const res = await request(app.getHttpServer())
+      .post(`/auctions/${auctionId}/bid`)
+      .set('Authorization', 'Bearer mock')
+      .set('Idempotency-Key', 'req-key-123')
+      .send({ amount: 120 })
+      .expect(201);
+
+    expect(auctionsServiceMock.placeBidWithMeta).toHaveBeenCalledWith(auctionId, 'user-1', 120, {
+      idempotencyKey: 'req-key-123',
+    });
+    expect(res.headers['idempotency-replayed']).toBe('true');
+    expect(res.body).toEqual(cached);
+    expect(auctionsGatewayServerMock.to).not.toHaveBeenCalled();
   });
 });

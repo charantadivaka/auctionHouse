@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getQueueToken } from '@nestjs/bullmq';
-import { AuctionProcessor } from './auction.processor';
+import { AuctionProcessor, IDEMPOTENCY_CLEANUP_INTERVAL_MS } from './auction.processor';
 import { AuctionsService } from './auctions.service';
 import { AuctionsGateway } from './auctions.gateway';
 
@@ -12,6 +12,7 @@ describe('AuctionProcessor', () => {
     findOnePublic: jest.fn(),
     reconcileAuctions: jest.fn(),
     restoreScheduledJobs: jest.fn(),
+    cleanupExpiredIdempotencyKeys: jest.fn().mockResolvedValue(0),
   };
   const roomEmitter = { emit: jest.fn() };
   const auctionsGateway = {
@@ -43,6 +44,11 @@ describe('AuctionProcessor', () => {
       'reconcile-auctions-sweeper',
       { every: 30_000 },
       { name: 'reconcileAuctions', data: {} },
+    );
+    expect(auctionsQueue.upsertJobScheduler).toHaveBeenCalledWith(
+      'cleanup-expired-idempotency-keys',
+      { every: IDEMPOTENCY_CLEANUP_INTERVAL_MS },
+      { name: 'cleanupExpiredIdempotencyKeys', data: {} },
     );
     expect(auctionsService.restoreScheduledJobs).toHaveBeenCalled();
     expect(auctionsQueue.add).toHaveBeenCalledWith(
@@ -93,5 +99,15 @@ describe('AuctionProcessor', () => {
       id: 'a-end',
       status: 'sold',
     });
+  });
+
+  it('invokes cleanupExpiredIdempotencyKeys on cleanup job', async () => {
+    auctionsService.cleanupExpiredIdempotencyKeys.mockResolvedValueOnce(3);
+    await processor.process({
+      id: 'j4',
+      name: 'cleanupExpiredIdempotencyKeys',
+      data: {},
+    } as any);
+    expect(auctionsService.cleanupExpiredIdempotencyKeys).toHaveBeenCalledTimes(1);
   });
 });
