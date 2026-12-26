@@ -1615,5 +1615,118 @@ describe('AuctionsService', () => {
         expect.objectContaining({ bidderId: 'challenger', maxAmount: 180 }),
       );
     });
+
+    it('create() rejects buyNowPrice below startingPrice or reservePrice', async () => {
+      const endTime = new Date(Date.now() + 3600_000).toISOString();
+      await expect(
+        service.create(
+          {
+            title: 'Watch',
+            description: 'Vintage watch description',
+            startingPrice: 200,
+            buyNowPrice: 150,
+            endTime,
+          } as any,
+          'seller-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.create(
+          {
+            title: 'Watch',
+            description: 'Vintage watch description',
+            startingPrice: 100,
+            reservePrice: 300,
+            buyNowPrice: 250,
+            endTime,
+          } as any,
+          'seller-1',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('buyNow() closes auction atomically, deactivates proxies, updates sorted stats, and emits AuctionEnded outbox event', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.TIMED,
+        startingPrice: 100,
+        currentPrice: 150,
+        buyNowPrice: 500,
+        bidsCount: 2,
+        creator: { id: 'seller-z', name: 'Seller' } as any,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'buyer-a', name: 'Buyer', isActive: true })
+            .mockResolvedValueOnce(auction),
+          update: jest.fn().mockResolvedValueOnce({ affected: 1 }),
+          increment: jest.fn().mockResolvedValue(undefined),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      const res: any = await service.buyNow('auction-1', 'buyer-a');
+      expect(res.status).toBe(AuctionStatus.SOLD);
+      expect(res.currentPrice).toBe(500);
+      expect(res.winnerId).toBe('buyer-a');
+      expect(res.isReserveMet).toBe(true);
+      expect(qr.manager.update).toHaveBeenCalledWith(
+        ProxyBid,
+        { auctionId: 'auction-1', isActive: true },
+        { isActive: false },
+      );
+      expect(qr.manager.increment.mock.calls.map((c) => c[1].id)).toEqual(['buyer-a', 'seller-z']);
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        OutboxEvent,
+        expect.objectContaining({
+          eventType: OutboxEventType.AUCTION_ENDED,
+          payload: expect.objectContaining({
+            status: AuctionStatus.SOLD,
+            winnerId: 'buyer-a',
+            winnerAmount: 500,
+          }),
+        }),
+      );
+      expect(qr.commitTransaction).toHaveBeenCalled();
+    });
+
+    it('buyNow() rejects purchase once currentPrice has reached buyNowPrice', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        startingPrice: 100,
+        currentPrice: 500,
+        buyNowPrice: 500,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'buyer-a', name: 'Buyer', isActive: true })
+            .mockResolvedValueOnce(auction),
+          save: jest.fn(),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(service.buyNow('auction-1', 'buyer-a')).rejects.toThrow(BadRequestException);
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+    });
   });
 });

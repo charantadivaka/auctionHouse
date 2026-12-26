@@ -47,6 +47,10 @@ export enum PaymentStatus {
 @Check('CHK_auctions_current_price_gte_start', '"currentPrice" >= "startingPrice"')
 @Check('CHK_auctions_min_bid_increment_positive', '"minBidIncrement" > 0')
 @Check('CHK_auctions_reserve_price_positive', '"reservePrice" IS NULL OR "reservePrice" > 0')
+@Check(
+  'CHK_auctions_buy_now_price_valid',
+  '"buyNowPrice" IS NULL OR "buyNowPrice" >= "startingPrice"',
+)
 @Check('CHK_auctions_end_after_start', '"endTime" > "startTime"')
 @Check('CHK_auctions_bids_count_non_negative', '"bidsCount" >= 0')
 @Check('CHK_auctions_watcher_count_non_negative', '"watcherCount" >= 0')
@@ -109,6 +113,9 @@ export class Auction {
 
   @Column('decimal', { precision: 10, scale: 2, nullable: true })
   reservePrice: number | null;
+
+  @Column('decimal', { precision: 10, scale: 2, nullable: true })
+  buyNowPrice: number | null;
 
   @Column({ default: false })
   isReserveMet: boolean;

@@ -182,6 +182,12 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   TRUST_PROXY?: string;
+
+  @Transform(emptyToUndefined)
+  @IsOptional()
+  @IsString()
+  @MinLength(16, { message: 'PAYMENT_WEBHOOK_SECRET must be at least 16 characters long when set' })
+  PAYMENT_WEBHOOK_SECRET?: string;
 }
 
 function isValidHttpUrl(candidate: string): boolean {

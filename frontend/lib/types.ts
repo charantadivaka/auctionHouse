@@ -45,6 +45,14 @@ export interface Bid {
   createdAt: string;
 }
 
+export interface ProxyBidSummary {
+  auctionId: string;
+  maxAmount: number;
+  isActive: boolean;
+  isLeading: boolean;
+  updatedAt?: string;
+}
+
 export interface Auction {
   id: string;
   title: string;
@@ -57,8 +65,11 @@ export interface Auction {
   currentPrice: number | string;
   minBidIncrement: number | string;
   reservePrice?: number | string | null;
+  buyNowPrice?: number | string | null;
   hasReservePrice?: boolean;
   isReserveMet: boolean;
+  antiSnipeExtensionCount?: number;
+  maxAntiSnipeExtensions?: number;
   videoUrl?: string | null;
   auctionType: AuctionType;
   status: AuctionStatus;

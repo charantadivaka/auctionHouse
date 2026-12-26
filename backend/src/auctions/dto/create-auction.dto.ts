@@ -86,6 +86,17 @@ export class CreateAuctionDto {
   reservePrice?: number;
 
   @ApiPropertyOptional({
+    example: 2500.0,
+    minimum: 0.01,
+    description: 'Optional instant-purchase price that closes the auction immediately',
+  })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(99999999.99)
+  @IsOptional()
+  buyNowPrice?: number;
+
+  @ApiPropertyOptional({
     example: '2026-12-01T10:00:00Z',
     description: 'ISO 8601 — defaults to now if omitted',
   })

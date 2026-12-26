@@ -94,6 +94,7 @@ async function bootstrap() {
       .addTag('watchlist', 'Auction watchlist')
       .addTag('uploads', 'Media uploads')
       .addTag('admin', 'Admin-only operations')
+      .addTag('payments', 'Payment intents, webhooks, and double-entry ledger')
       .addTag('health', 'Service health checks')
       .build();
 

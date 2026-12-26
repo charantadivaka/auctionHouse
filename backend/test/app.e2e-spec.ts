@@ -27,6 +27,7 @@ describe('API Pipeline & Guards (E2E)', () => {
     placeBidWithMeta: jest.fn(),
     placeProxyBid: jest.fn(),
     getMyProxyBid: jest.fn(),
+    buyNow: jest.fn(),
     markAsPaid: jest.fn().mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       status: 'sold',
@@ -215,5 +216,20 @@ describe('API Pipeline & Guards (E2E)', () => {
       .expect(200);
 
     expect(mineRes.body).toEqual(result.myProxyBid);
+  });
+
+  it('POST /auctions/:id/buy-now closes auction and emits auctionEnded', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    const sold = { id: auctionId, status: 'sold', currentPrice: 500, winnerId: 'user-1' };
+    auctionsServiceMock.buyNow.mockResolvedValueOnce(sold);
+
+    const res = await request(app.getHttpServer())
+      .post(`/auctions/${auctionId}/buy-now`)
+      .set('Authorization', 'Bearer mock')
+      .expect(200);
+
+    expect(res.body).toEqual(sold);
+    expect(auctionsGatewayServerMock.to).toHaveBeenCalledWith(`auction-${auctionId}`);
+    expect(auctionsGatewayServerMock.emit).toHaveBeenCalledWith('auctionEnded', sold);
   });
 });

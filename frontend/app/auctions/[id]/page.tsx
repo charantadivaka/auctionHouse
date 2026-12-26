@@ -16,7 +16,7 @@ import {
 import Link from 'next/link';
 import Image from 'next/image';
 import { getImageUrl, isNextImageSafe } from '@/lib/media';
-import type { Auction, Bid, ChatMessageItem, RatingItem } from '@/lib/types';
+import type { Auction, Bid, ChatMessageItem, ProxyBidSummary, RatingItem } from '@/lib/types';
 
 const getSafeVideoEmbedUrl = (rawUrl?: string | null): string | null => {
   if (!rawUrl) return null;
@@ -227,6 +227,9 @@ export default function AuctionDetails() {
   const [reloadKey, setReloadKey] = useState(0);
   const [loadingMoreBids, setLoadingMoreBids] = useState(false);
   const [bidAmount, setBidAmount] = useState('');
+  const [bidMode, setBidMode] = useState<'single' | 'proxy'>('single');
+  const [myProxyBid, setMyProxyBid] = useState<ProxyBidSummary | null>(null);
+  const [buyNowLoading, setBuyNowLoading] = useState(false);
   const [bidLoading, setBidLoading] = useState(false);
   const [error, setError] = useState('');
   const [isWatchlisted, setIsWatchlisted] = useState(false);
@@ -331,6 +334,9 @@ export default function AuctionDetails() {
           api.get(`/watchlist/check/${id}`).then((r) => {
             if (active) setIsWatchlisted(r.data.isWatchlisted);
           }).catch(() => {});
+          api.get(`/auctions/${id}/proxy-bid/mine`).then((r) => {
+            if (active) setMyProxyBid(r.data || null);
+          }).catch(() => {});
           if (fetchedAuction.status === 'sold' && fetchedAuction.winnerId === user.id) {
             api.get(`/ratings/auction/${id}/mine`).then((r) => {
               if (active && r.data) {
@@ -378,6 +384,12 @@ export default function AuctionDetails() {
 
     const onBid = (a: any) => {
       applyBidUpdate(a);
+      if (a.latestBid?.bidder?.id) {
+        const bidderId = a.latestBid.bidder.id;
+        setMyProxyBid((prev) =>
+          prev ? { ...prev, isLeading: bidderId === currentUserIdRef.current } : prev,
+        );
+      }
       const isOwnBid =
         pendingBidRef.current &&
         (!a.latestBid?.bidder?.id || a.latestBid.bidder.id === currentUserIdRef.current);
@@ -449,6 +461,26 @@ export default function AuctionDetails() {
     pendingBidRef.current = true;
     setBidLoading(true);
 
+    if (bidMode === 'proxy') {
+      try {
+        const res = await api.post(`/auctions/${id}/proxy-bid`, { maxAmount: amountNum });
+        if (res.data?.auction) {
+          applyBidUpdate(res.data.auction);
+        }
+        setMyProxyBid(res.data?.myProxyBid || null);
+        setBidAmount('');
+        clearPendingBid();
+        toast.success(
+          res.data?.myProxyBid?.isLeading
+            ? 'Auto-bid saved! You are currently leading.'
+            : 'Auto-bid saved, but another bidder has a higher max.',
+        );
+      } catch (err: any) {
+        clearPendingBid(getApiErrorMessage(err, 'Failed to set auto-bid'));
+      }
+      return;
+    }
+
     const socket = socketManager.getAuctionsSocket();
     if (socket?.connected) {
       bidTimeoutRef.current = setTimeout(() => {
@@ -467,6 +499,26 @@ export default function AuctionDetails() {
       } catch (err: any) {
         clearPendingBid(getApiErrorMessage(err, 'Failed to place bid'));
       }
+    }
+  };
+
+  const handleBuyNow = async () => {
+    if (!user) { router.push('/login'); return; }
+    if (buyNowLoading) return;
+    setBuyNowLoading(true);
+    setError('');
+    try {
+      const res = await api.post(`/auctions/${id}/buy-now`);
+      if (res.data) {
+        applyBidUpdate(res.data);
+      }
+      toast.success('Congratulations! You purchased this item.');
+    } catch (err: any) {
+      const msg = getApiErrorMessage(err, 'Failed to complete instant purchase');
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBuyNowLoading(false);
     }
   };
 
@@ -1070,22 +1122,72 @@ export default function AuctionDetails() {
                 const minBidAmount = isOpeningBid
                   ? Number(auction.currentPrice)
                   : Number(auction.currentPrice) + Number(auction.minBidIncrement || 1);
+                const buyNowPrice =
+                  auction.buyNowPrice !== null && auction.buyNowPrice !== undefined
+                    ? Number(auction.buyNowPrice)
+                    : null;
+                const canBuyNow =
+                  buyNowPrice !== null && Number(auction.currentPrice) < buyNowPrice;
 
                 return (
                   <form onSubmit={handlePlaceBid} className="space-y-3">
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-gray-100 rounded-lg text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setBidMode('single')}
+                        aria-pressed={bidMode === 'single'}
+                        className={`py-1.5 rounded-md transition-colors ${
+                          bidMode === 'single'
+                            ? 'bg-white text-gray-900 shadow-sm'
+                            : 'text-gray-500 hover:text-gray-700'
+                        }`}
+                      >
+                        Single Bid
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBidMode('proxy')}
+                        aria-pressed={bidMode === 'proxy'}
+                        className={`py-1.5 rounded-md transition-colors ${
+                          bidMode === 'proxy'
+                            ? 'bg-white text-indigo-700 shadow-sm'
+                            : 'text-gray-500 hover:text-gray-700'
+                        }`}
+                      >
+                        Auto-Bid (Max)
+                      </button>
+                    </div>
+                    {myProxyBid && (
+                      <div
+                        className={`px-3 py-2 rounded-lg border text-xs ${
+                          myProxyBid.isLeading
+                            ? 'bg-green-50 border-green-200 text-green-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        <span className="font-semibold">
+                          Your auto-bid max: ${Number(myProxyBid.maxAmount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                        <span className="ml-1.5">
+                          — {myProxyBid.isLeading ? 'Leading' : 'Outbid (raise max to take the lead)'}
+                        </span>
+                      </div>
+                    )}
                     {error && (
                       <div role="alert" className="bg-red-50 border border-red-200 text-red-600 text-xs px-3 py-2 rounded-lg flex items-start gap-1.5">
                         {error}
                       </div>
                     )}
                     <div>
-                      <label htmlFor="bid-amount-input" className="block text-xs font-medium text-gray-700 mb-1.5">Your bid ($)</label>
+                      <label htmlFor="bid-amount-input" className="block text-xs font-medium text-gray-700 mb-1.5">
+                        {bidMode === 'proxy' ? 'Your secret max auto-bid ($)' : 'Your bid ($)'}
+                      </label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-medium">$</span>
                         <input
                           id="bid-amount-input"
                           type="number"
-                          min={minBidAmount.toFixed(2)}
+                          min={bidMode === 'proxy' && myProxyBid?.isLeading ? (Number(auction.currentPrice) + 0.01).toFixed(2) : minBidAmount.toFixed(2)}
                           step="0.01"
                           value={bidAmount}
                           onChange={e => setBidAmount(e.target.value)}
@@ -1096,23 +1198,41 @@ export default function AuctionDetails() {
                         />
                       </div>
                       <p className="text-xs text-gray-400 mt-1">
-                        {isOpeningBid
-                          ? `Opening bid starts at: $${minBidAmount.toFixed(2)}`
-                          : `Min. increment: $${Number(auction.minBidIncrement || 1).toFixed(2)}`}
+                        {bidMode === 'proxy'
+                          ? 'We automatically bid just enough to keep you ahead up to your secret max.'
+                          : isOpeningBid
+                            ? `Opening bid starts at: $${minBidAmount.toFixed(2)}`
+                            : `Min. increment: $${Number(auction.minBidIncrement || 1).toFixed(2)}`}
                       </p>
                     </div>
                     <button
                       type="submit"
-                      disabled={bidLoading}
+                      disabled={bidLoading || buyNowLoading}
                       className="btn-primary w-full py-3.5 text-base"
                     >
                       {bidLoading ? (
                         <span className="flex items-center gap-2">
                           <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          Placing bid...
+                          {bidMode === 'proxy' ? 'Saving auto-bid...' : 'Placing bid...'}
                         </span>
-                      ) : '⚡ Place Bid'}
+                      ) : bidMode === 'proxy' ? (
+                        'Set Max Auto-Bid'
+                      ) : (
+                        '⚡ Place Bid'
+                      )}
                     </button>
+                    {canBuyNow && (
+                      <button
+                        type="button"
+                        onClick={handleBuyNow}
+                        disabled={buyNowLoading || bidLoading}
+                        className="w-full py-3 rounded-xl font-semibold text-sm bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+                      >
+                        {buyNowLoading
+                          ? 'Completing purchase...'
+                          : `Buy It Now for $${buyNowPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      </button>
+                    )}
                   </form>
                 );
               })()}

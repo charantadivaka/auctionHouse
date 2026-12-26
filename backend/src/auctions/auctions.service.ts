@@ -142,6 +142,20 @@ export class AuctionsService {
     if (endTimeDate.getTime() - startTimeDate.getTime() > MAX_AUCTION_DURATION_MS) {
       throw new BadRequestException('Auction duration cannot exceed 365 days');
     }
+    if (createAuctionDto.buyNowPrice !== undefined && createAuctionDto.buyNowPrice !== null) {
+      const buyNowCents = this.toCents(createAuctionDto.buyNowPrice);
+      const startCents = this.toCents(createAuctionDto.startingPrice);
+      if (buyNowCents < startCents) {
+        throw new BadRequestException('Buy-It-Now price must be at least the starting price');
+      }
+      if (
+        createAuctionDto.reservePrice !== undefined &&
+        createAuctionDto.reservePrice !== null &&
+        buyNowCents < this.toCents(createAuctionDto.reservePrice)
+      ) {
+        throw new BadRequestException('Buy-It-Now price must be at least the reserve price');
+      }
+    }
 
     const auction = this.auctionsRepository.create({
       ...createAuctionDto,
@@ -1423,6 +1437,150 @@ export class AuctionsService {
     }
 
     return this.sanitizeAuction(saved, userId);
+  }
+
+  async buyNow(auctionId: string, buyerId: string): Promise<Auction> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let savedAuction: Auction;
+    let prevEndTimeMs: number | null = null;
+    let savedBidSummary: any = null;
+
+    try {
+      const buyer = await queryRunner.manager.findOne(User, {
+        where: { id: buyerId },
+        select: ['id', 'name', 'avatarUrl', 'isActive'],
+      });
+      if (!buyer || !buyer.isActive) {
+        throw new ForbiddenException('Your account is inactive or suspended');
+      }
+
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id: auctionId },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator', 'category'],
+      });
+
+      if (!auction) throw new NotFoundException('Auction not found');
+      if (auction.status !== AuctionStatus.ACTIVE) {
+        throw new BadRequestException('Auction is not active');
+      }
+      if (auction.auctionType === AuctionType.TIMED && auction.endTime <= new Date()) {
+        throw new BadRequestException('Auction has already ended');
+      }
+      if (auction.creator.id === buyerId) {
+        throw new BadRequestException('You cannot buy your own auction');
+      }
+      if (auction.buyNowPrice === null || auction.buyNowPrice === undefined) {
+        throw new BadRequestException('Buy-It-Now is not enabled for this auction');
+      }
+
+      const buyNowCents = this.toCents(auction.buyNowPrice);
+      const currentPriceCents = this.toCents(auction.currentPrice);
+      if (currentPriceCents >= buyNowCents) {
+        throw new BadRequestException(
+          'Bidding has already reached or exceeded the Buy-It-Now price',
+        );
+      }
+
+      const buyNowAmount = buyNowCents / 100;
+      prevEndTimeMs = auction.endTime ? new Date(auction.endTime).getTime() : null;
+
+      // Deactivate any pending auto-bids once instant purchase closes the auction
+      if (typeof queryRunner.manager.update === 'function') {
+        await queryRunner.manager.update(
+          ProxyBid,
+          { auctionId, isActive: true },
+          { isActive: false },
+        );
+      }
+
+      const winningBid = await queryRunner.manager.save(
+        Bid,
+        queryRunner.manager.create(Bid, {
+          amount: buyNowAmount,
+          bidder: { id: buyerId },
+          auction: { id: auctionId },
+          isWinningBid: true,
+        }),
+      );
+      savedBidSummary = {
+        id: winningBid?.id,
+        amount: winningBid?.amount ?? buyNowAmount,
+        createdAt: winningBid?.createdAt ?? new Date(),
+        isWinningBid: true,
+        bidder: {
+          id: buyer.id,
+          name: buyer.name,
+          avatarUrl: buyer.avatarUrl ?? null,
+        },
+      };
+
+      auction.currentPrice = buyNowAmount;
+      auction.bidsCount = (Number(auction.bidsCount) || 0) + 1;
+      auction.isReserveMet = true;
+      auction.status = AuctionStatus.SOLD;
+      auction.paymentStatus = PaymentStatus.PENDING;
+      auction.winnerId = buyerId;
+
+      const statUpdates: Array<{ userId: string; field: 'totalSales' | 'totalPurchases' }> = [
+        ...(auction.creator?.id
+          ? [{ userId: auction.creator.id, field: 'totalSales' as const }]
+          : []),
+        { userId: buyerId, field: 'totalPurchases' as const },
+      ].sort((a, b) => a.userId.localeCompare(b.userId));
+      for (const update of statUpdates) {
+        await queryRunner.manager.increment(User, { id: update.userId }, update.field, 1);
+      }
+
+      savedAuction = await queryRunner.manager.save(Auction, auction);
+
+      let losingBidderIds: string[] = [];
+      if (typeof queryRunner.manager.createQueryBuilder === 'function') {
+        const qb = queryRunner.manager
+          .createQueryBuilder(Bid, 'bid')
+          .select('DISTINCT bid.bidderId', 'bidderId')
+          .where('bid.auctionId = :auctionId', { auctionId })
+          .andWhere('bid.bidderId != :winnerId', { winnerId: buyerId });
+        const rows: Array<{ bidderId: string }> = await qb.getRawMany();
+        losingBidderIds = rows.map((row) => row.bidderId).filter(Boolean);
+      }
+
+      await enqueueOutboxEvent(queryRunner.manager, {
+        aggregateType: OUTBOX_AGGREGATE_AUCTION,
+        aggregateId: savedAuction.id,
+        eventType: OutboxEventType.AUCTION_ENDED,
+        payload: {
+          auctionId: savedAuction.id,
+          auctionTitle: savedAuction.title,
+          sellerId: savedAuction.creator?.id ?? null,
+          status: AuctionStatus.SOLD,
+          winnerId: buyerId,
+          winnerAmount: buyNowAmount,
+          losingBidderIds,
+        },
+      });
+
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    if (prevEndTimeMs !== null) {
+      await this.auctionsQueue.remove(`auction-${auctionId}-${prevEndTimeMs}`).catch(() => null);
+    }
+    await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
+    await this.outboxRelayService?.processPendingEvents().catch(() => null);
+
+    return {
+      ...this.sanitizeAuction(savedAuction, buyerId),
+      latestBid: savedBidSummary,
+    };
   }
 
   /**

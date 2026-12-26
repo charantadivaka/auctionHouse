@@ -233,6 +233,24 @@ export class AuctionsController {
 
   @ApiBearerAuth('JWT')
   @ApiOperation({
+    summary: 'Instantly purchase an active auction at its Buy-It-Now price',
+    description: 'Serialized under the auction row lock; closes the auction immediately.',
+  })
+  @ApiParam({ name: 'id', description: 'Auction UUID' })
+  @ApiResponse({ status: 200, description: 'Auction purchased and marked as sold.' })
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post(':id/buy-now')
+  async buyNow(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    const soldAuction = await this.auctionsService.buyNow(id, user.id);
+    if (this.auctionsGateway?.server) {
+      this.auctionsGateway.server.to(`auction-${id}`).emit('auctionEnded', soldAuction);
+    }
+    return soldAuction;
+  }
+
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
     summary: 'Mark auction as paid',
     description: 'Auction winner confirms payment. Updates payment status.',
   })
