@@ -30,6 +30,55 @@ import {
 } from '../common/utils/ws-rate-limit.util';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const CHAT_PRESENCE_KEY_PREFIX = 'chat:presence:';
+export const CHAT_PRESENCE_TTL_SECONDS = 90;
+
+export const CHAT_PRESENCE_HEARTBEAT_LUA = `
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+return 1
+`.trim();
+
+export const CHAT_PRESENCE_REMOVE_LUA = `
+redis.call('HDEL', KEYS[1], ARGV[1])
+local entries = redis.call('HGETALL', KEYS[1])
+local cutoff = tonumber(ARGV[2])
+local live = 0
+for i = 1, #entries, 2 do
+  local field = entries[i]
+  local ts = tonumber(entries[i + 1]) or 0
+  if ts < cutoff then
+    redis.call('HDEL', KEYS[1], field)
+  else
+    live = live + 1
+  end
+end
+if live == 0 then
+  redis.call('DEL', KEYS[1])
+else
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+end
+return live
+`.trim();
+
+export const CHAT_PRESENCE_COUNT_LUA = `
+local entries = redis.call('HGETALL', KEYS[1])
+local cutoff = tonumber(ARGV[1])
+local live = 0
+for i = 1, #entries, 2 do
+  local field = entries[i]
+  local ts = tonumber(entries[i + 1]) or 0
+  if ts < cutoff then
+    redis.call('HDEL', KEYS[1], field)
+  else
+    live = live + 1
+  end
+end
+if live == 0 then
+  redis.call('DEL', KEYS[1])
+end
+return live
+`.trim();
 
 @WebSocketGateway({
   namespace: '/chat',
@@ -38,8 +87,8 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
-  // Track online users: userId -> Set<socketId>
-  private onlineUsers: Map<string, Set<string>> = new Map();
+  // In-memory fallback used only when Redis is absent or temporarily unavailable
+  private fallbackOnlineUsers: Map<string, Set<string>> = new Map();
   private messageRateLimit: Map<string, LocalRateEntry> = new Map();
 
   constructor(
@@ -76,43 +125,114 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         ...(typeof payload.exp === 'number' ? { exp: payload.exp } : {}),
       };
 
-      // Track online status without broadcasting globally across unrelated users
-      if (!this.onlineUsers.has(user.id)) {
-        this.onlineUsers.set(user.id, new Set());
-      }
-      this.onlineUsers.get(user.id)?.add(client.id);
+      // Track online presence in Redis (with TTL heartbeats) so presence spans replicas
+      await this.markSocketOnline(user.id, client.id);
       client.data.chatRooms = new Set<string>();
     } catch {
       client.emit('authError', { message: 'Invalid or expired token' });
     }
   }
 
-  handleDisconnect(client: Socket) {
+  async handleDisconnect(client: Socket) {
     cleanupWsRateLimit(this.messageRateLimit, 'ws_rate:chat', client.id, client.data.user?.sub);
     if (client.data.user) {
       const userId = client.data.user.sub;
-      const sockets = this.onlineUsers.get(userId);
-      if (sockets) {
-        sockets.delete(client.id);
-        if (sockets.size === 0) {
-          this.onlineUsers.delete(userId);
-          const rooms: Set<string> | undefined = client.data.chatRooms;
-          if (rooms) {
-            for (const room of rooms) {
-              this.server.to(room).emit('userOffline', { userId });
-            }
+      const isNowOffline = await this.markSocketOffline(userId, client.id);
+      if (isNowOffline) {
+        const rooms: Set<string> | undefined = client.data.chatRooms;
+        if (rooms) {
+          for (const room of rooms) {
+            this.server.to(room).emit('userOffline', { userId });
           }
         }
       }
     }
   }
 
+  private async markSocketOnline(userId: string, socketId: string): Promise<void> {
+    if (this.redis) {
+      try {
+        await this.redis.eval(
+          CHAT_PRESENCE_HEARTBEAT_LUA,
+          1,
+          `${CHAT_PRESENCE_KEY_PREFIX}${userId}`,
+          socketId,
+          String(Date.now()),
+          String(CHAT_PRESENCE_TTL_SECONDS),
+        );
+        return;
+      } catch {
+        // Fall back cleanly to local map when Redis is unavailable
+      }
+    }
+
+    if (!this.fallbackOnlineUsers.has(userId)) {
+      this.fallbackOnlineUsers.set(userId, new Set());
+    }
+    this.fallbackOnlineUsers.get(userId)?.add(socketId);
+  }
+
+  private async markSocketOffline(userId: string, socketId: string): Promise<boolean> {
+    if (this.redis) {
+      try {
+        const cutoff = Date.now() - CHAT_PRESENCE_TTL_SECONDS * 1000;
+        const liveCount = await this.redis.eval(
+          CHAT_PRESENCE_REMOVE_LUA,
+          1,
+          `${CHAT_PRESENCE_KEY_PREFIX}${userId}`,
+          socketId,
+          String(cutoff),
+          String(CHAT_PRESENCE_TTL_SECONDS),
+        );
+        return Number(liveCount) === 0;
+      } catch {
+        // Fall back cleanly to local map when Redis is unavailable
+      }
+    }
+
+    const sockets = this.fallbackOnlineUsers.get(userId);
+    if (!sockets) {
+      return false;
+    }
+    sockets.delete(socketId);
+    if (sockets.size === 0) {
+      this.fallbackOnlineUsers.delete(userId);
+      return true;
+    }
+    return false;
+  }
+
   private checkMessageRateLimit(key: string): Promise<boolean> {
     return checkWsRateLimit(this.redis, this.messageRateLimit, `ws_rate:chat:${key}`, 15, 10);
   }
 
-  isUserOnline(userId: string): boolean {
-    return (this.onlineUsers.get(userId)?.size ?? 0) > 0;
+  async isUserOnline(userId: string): Promise<boolean> {
+    if (this.redis) {
+      try {
+        const cutoff = Date.now() - CHAT_PRESENCE_TTL_SECONDS * 1000;
+        const liveCount = await this.redis.eval(
+          CHAT_PRESENCE_COUNT_LUA,
+          1,
+          `${CHAT_PRESENCE_KEY_PREFIX}${userId}`,
+          String(cutoff),
+        );
+        return Number(liveCount) > 0;
+      } catch {
+        // Fall back cleanly to local map when Redis is unavailable
+      }
+    }
+    return (this.fallbackOnlineUsers.get(userId)?.size ?? 0) > 0;
+  }
+
+  @SubscribeMessage('heartbeat')
+  async handleHeartbeat(@ConnectedSocket() client: Socket) {
+    if (!client.data.user) return;
+    if (isWsTokenExpired(client.data.user)) {
+      delete client.data.user;
+      client.emit('authError', { message: 'Session expired. Please reconnect.' });
+      return;
+    }
+    await this.markSocketOnline(client.data.user.sub, client.id);
   }
 
   private async ensureActiveSession(client: Socket, errorEvent = 'chatError'): Promise<boolean> {
@@ -154,6 +274,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       if (client.data.chatRooms instanceof Set) {
         client.data.chatRooms.add(room);
       }
+      await this.markSocketOnline(client.data.user.sub, client.id);
       client.to(room).emit('userOnline', { userId: client.data.user.sub });
       // Send last 50 messages on join
       const messages = await this.chatService.getMessages(auctionId);
@@ -221,6 +342,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
         },
       );
       this.server.to(`chat-${data.auctionId}`).emit('newMessage', msg);
+      await this.markSocketOnline(client.data.user.sub, client.id);
     } catch (error) {
       client.emit('chatError', { message: 'Failed to send message. Auction might not exist.' });
     }

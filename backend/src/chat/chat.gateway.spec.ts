@@ -2,7 +2,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { ChatGateway } from './chat.gateway';
+import {
+  CHAT_PRESENCE_COUNT_LUA,
+  CHAT_PRESENCE_HEARTBEAT_LUA,
+  CHAT_PRESENCE_KEY_PREFIX,
+  CHAT_PRESENCE_REMOVE_LUA,
+  CHAT_PRESENCE_TTL_SECONDS,
+  ChatGateway,
+} from './chat.gateway';
 import { ChatService } from './chat.service';
 import { User } from '../users/user.entity';
 import { Auction } from '../auctions/auction.entity';
@@ -51,7 +58,7 @@ describe('ChatGateway (WS auth)', () => {
     await gateway.handleConnection(client);
     expect(client.data.user).toBeUndefined();
     expect(client.emit).toHaveBeenCalledWith('authError', { message: 'Invalid or expired token' });
-    expect(gateway.isUserOnline('u-1')).toBe(false);
+    expect(await gateway.isUserOnline('u-1')).toBe(false);
   });
 
   it('should authenticate valid access token without global userOnline broadcast and scope presence to room', async () => {
@@ -75,7 +82,7 @@ describe('ChatGateway (WS auth)', () => {
 
     await gateway.handleConnection(client);
     expect(client.data.user).toEqual({ sub: 'u-1', name: 'Alice', avatarUrl: null });
-    expect(gateway.isUserOnline('u-1')).toBe(true);
+    expect(await gateway.isUserOnline('u-1')).toBe(true);
     expect(gateway.server.emit).not.toHaveBeenCalled();
 
     const auctionId = '11111111-1111-4111-8111-111111111111';
@@ -162,5 +169,84 @@ describe('ChatGateway (WS auth)', () => {
     });
     expect(expiredClient.data.user).toBeUndefined();
     expect(chatService.saveMessage).not.toHaveBeenCalled();
+  });
+
+  it('tracks distributed chat presence in Redis with TTL heartbeats and multi-replica disconnect safety', async () => {
+    const redis = { eval: jest.fn() };
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        ChatGateway,
+        { provide: ChatService, useValue: chatService },
+        { provide: JwtService, useValue: jwtService },
+        { provide: ConfigService, useValue: { get: jest.fn(() => 'test-secret') } },
+        { provide: getRepositoryToken(User), useValue: usersRepo },
+        { provide: getRepositoryToken(Auction), useValue: auctionsRepo },
+        { provide: 'REDIS_CLIENT', useValue: redis },
+      ],
+    }).compile();
+
+    const redisGateway = module.get<ChatGateway>(ChatGateway);
+    const roomEmit = jest.fn();
+    redisGateway.server = { emit: jest.fn(), to: jest.fn(() => ({ emit: roomEmit })) } as any;
+
+    jwtService.verify.mockReturnValue({ sub: 'u-dist', type: 'access' });
+    usersRepo.findOne.mockResolvedValue({
+      id: 'u-dist',
+      name: 'Alice',
+      avatarUrl: null,
+      isActive: true,
+      isEmailVerified: true,
+    });
+
+    const client: any = {
+      id: 'sock-a',
+      handshake: { auth: { token: 'Bearer tok' }, headers: {} },
+      data: {},
+      emit: jest.fn(),
+    };
+
+    redis.eval.mockResolvedValueOnce(1);
+    await redisGateway.handleConnection(client);
+    expect(redis.eval).toHaveBeenCalledWith(
+      CHAT_PRESENCE_HEARTBEAT_LUA,
+      1,
+      `${CHAT_PRESENCE_KEY_PREFIX}u-dist`,
+      'sock-a',
+      expect.any(String),
+      String(CHAT_PRESENCE_TTL_SECONDS),
+    );
+
+    redis.eval.mockResolvedValueOnce(1);
+    await redisGateway.handleHeartbeat(client);
+    expect(redis.eval).toHaveBeenCalledTimes(2);
+
+    redis.eval.mockResolvedValueOnce(1);
+    expect(await redisGateway.isUserOnline('u-dist')).toBe(true);
+    expect(redis.eval).toHaveBeenLastCalledWith(
+      CHAT_PRESENCE_COUNT_LUA,
+      1,
+      `${CHAT_PRESENCE_KEY_PREFIX}u-dist`,
+      expect.any(String),
+    );
+
+    client.data.chatRooms = new Set(['chat-a1']);
+    // Another replica still holds an active socket -> do NOT emit userOffline
+    redis.eval.mockResolvedValueOnce(1);
+    await redisGateway.handleDisconnect(client);
+    expect(redis.eval).toHaveBeenLastCalledWith(
+      CHAT_PRESENCE_REMOVE_LUA,
+      1,
+      `${CHAT_PRESENCE_KEY_PREFIX}u-dist`,
+      'sock-a',
+      expect.any(String),
+      String(CHAT_PRESENCE_TTL_SECONDS),
+    );
+    expect(roomEmit).not.toHaveBeenCalled();
+
+    // Last live socket disconnects -> emit userOffline to room
+    redis.eval.mockResolvedValueOnce(0);
+    await redisGateway.handleDisconnect(client);
+    expect(redisGateway.server.to).toHaveBeenCalledWith('chat-a1');
+    expect(roomEmit).toHaveBeenCalledWith('userOffline', { userId: 'u-dist' });
   });
 });

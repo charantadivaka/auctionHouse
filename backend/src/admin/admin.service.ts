@@ -6,6 +6,7 @@ import {
   Inject,
   Optional,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import type { Redis } from 'ioredis';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, ILike, IsNull } from 'typeorm';
@@ -15,6 +16,8 @@ import { User, UserRole } from '../users/user.entity';
 import { RefreshToken } from '../auth/refresh-token.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
+import { AuditLog } from './audit-log.entity';
+import { AdminAuditLogsQueryDto } from './dto/admin-audit-logs-query.dto';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
@@ -24,6 +27,12 @@ import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { sanitizeAuction } from '../common/utils/auction-sanitizer.util';
 import { escapeLikePattern } from '../common/utils/sql.util';
 import { WS_USER_BANNED_KEY_PREFIX } from '../common/utils/ws-auth.util';
+
+export interface AdminActionMeta {
+  actorId?: string | null;
+  reason?: string | null;
+  ipAddress?: string | null;
+}
 
 @Injectable()
 export class AdminService {
@@ -108,38 +117,76 @@ export class AdminService {
     };
   }
 
-  async toggleUserStatus(userId: string): Promise<{ isActive: boolean }> {
-    const user = await this.usersRepository.findOneBy({ id: userId });
-    if (!user) throw new NotFoundException('User not found');
-    // BUG-18: Use ForbiddenException (user exists, operation is not permitted)
-    if (user.role === UserRole.ADMIN)
-      throw new ForbiddenException('Cannot change status of admin users');
+  async toggleUserStatus(
+    userId: string,
+    meta: AdminActionMeta = {},
+  ): Promise<{ isActive: boolean }> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
 
-    user.isActive = !user.isActive;
-    if (!user.isActive) {
-      user.refreshToken = null;
-      if (typeof this.dataSource?.getRepository === 'function') {
-        await this.dataSource
-          .getRepository(RefreshToken)
-          .update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+    let nextIsActive = false;
+    try {
+      const user = await queryRunner.manager.findOne(User, {
+        where: { id: userId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!user) throw new NotFoundException('User not found');
+      // BUG-18: Use ForbiddenException (user exists, operation is not permitted)
+      if (user.role === UserRole.ADMIN)
+        throw new ForbiddenException('Cannot change status of admin users');
+
+      const previousIsActive = user.isActive;
+      nextIsActive = !user.isActive;
+      user.isActive = nextIsActive;
+      if (!nextIsActive) {
+        user.refreshToken = null;
+        await queryRunner.manager.update(
+          RefreshToken,
+          { userId: user.id, revokedAt: IsNull() },
+          { revokedAt: new Date() },
+        );
       }
+
+      await queryRunner.manager.save(User, user);
+
+      const auditEntry = queryRunner.manager.create(AuditLog, {
+        id: randomUUID(),
+        actorId: meta.actorId ?? null,
+        action: 'user.status_toggled',
+        targetType: 'user',
+        targetId: user.id,
+        beforeState: { isActive: previousIsActive },
+        afterState: { isActive: nextIsActive },
+        reason: meta.reason?.trim() || null,
+        ipAddress: meta.ipAddress?.slice(0, 64) || null,
+      });
+      await queryRunner.manager.save(AuditLog, auditEntry);
+
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    // Apply Redis ban marker and disconnect active sockets only after DB commit succeeds
+    if (!nextIsActive) {
       if (this.redis) {
         await this.redis
-          .set(`${WS_USER_BANNED_KEY_PREFIX}${user.id}`, '1', 'EX', 86400)
+          .set(`${WS_USER_BANNED_KEY_PREFIX}${userId}`, '1', 'EX', 86400)
           .catch(() => null);
       }
-      (this.notificationsGateway?.server as any)
-        ?.in?.(`user-${user.id}`)
-        ?.disconnectSockets?.(true);
+      (this.notificationsGateway?.server as any)?.in?.(`user-${userId}`)?.disconnectSockets?.(true);
     } else if (this.redis) {
-      await this.redis.del(`${WS_USER_BANNED_KEY_PREFIX}${user.id}`).catch(() => null);
+      await this.redis.del(`${WS_USER_BANNED_KEY_PREFIX}${userId}`).catch(() => null);
     }
-    await this.usersRepository.save(user);
 
-    return { isActive: user.isActive };
+    return { isActive: nextIsActive };
   }
 
-  async cancelAuction(auctionId: string): Promise<void> {
+  async cancelAuction(auctionId: string, meta: AdminActionMeta = {}): Promise<void> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
@@ -162,6 +209,7 @@ export class AdminService {
         return;
       }
 
+      const previousStatus = auction.status;
       prevEndTimeMs = auction.endTime ? new Date(auction.endTime).getTime() : null;
       auction.status = AuctionStatus.CANCELLED;
       saved = await queryRunner.manager.save(Auction, auction);
@@ -193,6 +241,19 @@ export class AdminService {
         },
       });
 
+      const auditEntry = queryRunner.manager.create(AuditLog, {
+        id: randomUUID(),
+        actorId: meta.actorId ?? null,
+        action: 'auction.cancelled',
+        targetType: 'auction',
+        targetId: saved.id,
+        beforeState: { status: previousStatus },
+        afterState: { status: AuctionStatus.CANCELLED },
+        reason: meta.reason?.trim() || null,
+        ipAddress: meta.ipAddress?.slice(0, 64) || null,
+      });
+      await queryRunner.manager.save(AuditLog, auditEntry);
+
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -210,5 +271,30 @@ export class AdminService {
 
     // Opportunistic immediate drain after commit; failures are safely retried by OutboxProcessor
     await this.outboxRelayService?.processPendingEvents().catch(() => null);
+  }
+
+  async getAuditLogs(query: AdminAuditLogsQueryDto) {
+    const safePage = Math.max(1, Number(query.page) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const where: Record<string, string> = {};
+    if (query.action?.trim()) where.action = query.action.trim();
+    if (query.targetType?.trim()) where.targetType = query.targetType.trim();
+    if (query.targetId) where.targetId = query.targetId;
+    if (query.actorId) where.actorId = query.actorId;
+
+    const [data, total] = await this.dataSource.getRepository(AuditLog).findAndCount({
+      ...(Object.keys(where).length > 0 ? { where } : {}),
+      order: { createdAt: 'DESC' },
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
+    });
+
+    return {
+      data,
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+    };
   }
 }

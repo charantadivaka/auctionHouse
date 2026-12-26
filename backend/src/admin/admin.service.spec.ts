@@ -7,6 +7,7 @@ import { AdminService } from './admin.service';
 import { User, UserRole } from '../users/user.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
+import { AuditLog } from './audit-log.entity';
 import { OutboxEvent } from '../outbox/outbox-event.entity';
 import { OutboxEventType } from '../outbox/outbox-event.types';
 import { OutboxRelayService } from '../outbox/outbox-relay.service';
@@ -179,32 +180,108 @@ describe('AdminService (P1 guards)', () => {
     expect(emittedPayload.creator.phone).toBeUndefined();
   });
 
-  it('should clear refreshToken, set Redis ban key, and disconnect sockets when suspending a non-admin user', async () => {
-    usersRepo.findOneBy.mockResolvedValue({
+  it('should clear refreshToken, record audit log, set Redis ban key, and disconnect sockets when suspending a non-admin user', async () => {
+    const activeUser = {
       id: 'user-1',
       role: UserRole.USER,
       isActive: true,
       refreshToken: 'hashed-token',
-    });
+    };
+    const banQr = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValueOnce(activeUser),
+        update: jest.fn().mockResolvedValueOnce({ affected: 1 }),
+        create: jest.fn((_e, entity) => entity),
+        save: jest.fn((_e, entity) => Promise.resolve(entity)),
+      },
+    };
+    dataSource.createQueryRunner.mockReturnValueOnce(banQr);
 
-    const result = await service.toggleUserStatus('user-1');
+    const result = await service.toggleUserStatus('user-1', {
+      actorId: 'admin-1',
+      reason: 'Fraud suspicion',
+      ipAddress: '127.0.0.1',
+    });
     expect(result.isActive).toBe(false);
-    expect(usersRepo.save).toHaveBeenCalledWith(
+    expect(banQr.manager.save).toHaveBeenCalledWith(
+      User,
       expect.objectContaining({ isActive: false, refreshToken: null }),
     );
+    expect(banQr.manager.save).toHaveBeenCalledWith(
+      AuditLog,
+      expect.objectContaining({
+        actorId: 'admin-1',
+        action: 'user.status_toggled',
+        targetType: 'user',
+        targetId: 'user-1',
+        beforeState: { isActive: true },
+        afterState: { isActive: false },
+        reason: 'Fraud suspicion',
+        ipAddress: '127.0.0.1',
+      }),
+    );
+    expect(banQr.commitTransaction).toHaveBeenCalled();
     expect(redis.set).toHaveBeenCalledWith('user:banned:user-1', '1', 'EX', 86400);
     expect(notificationsGateway.server.in).toHaveBeenCalledWith('user-user-1');
     expect(notificationsGateway.server.disconnectSockets).toHaveBeenCalledWith(true);
 
-    usersRepo.findOneBy.mockResolvedValueOnce({
+    const bannedUser = {
       id: 'user-1',
       role: UserRole.USER,
       isActive: false,
       refreshToken: null,
-    });
-    const unban = await service.toggleUserStatus('user-1');
+    };
+    const unbanQr = {
+      connect: jest.fn(),
+      startTransaction: jest.fn(),
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn(),
+      manager: {
+        findOne: jest.fn().mockResolvedValueOnce(bannedUser),
+        update: jest.fn(),
+        create: jest.fn((_e, entity) => entity),
+        save: jest.fn((_e, entity) => Promise.resolve(entity)),
+      },
+    };
+    dataSource.createQueryRunner.mockReturnValueOnce(unbanQr);
+
+    const unban = await service.toggleUserStatus('user-1', { actorId: 'admin-1' });
     expect(unban.isActive).toBe(true);
     expect(redis.del).toHaveBeenCalledWith('user:banned:user-1');
+  });
+
+  it('returns paginated and filtered audit logs', async () => {
+    const findAndCount = jest.fn().mockResolvedValueOnce([[{ id: 'log-1' }], 1]);
+    dataSource.getRepository = jest.fn((entity) =>
+      entity === AuditLog ? { findAndCount } : undefined,
+    );
+
+    const res = await service.getAuditLogs({
+      page: 2,
+      limit: 10,
+      action: 'auction.cancelled',
+      targetType: 'auction',
+    });
+
+    expect(findAndCount).toHaveBeenCalledWith({
+      where: { action: 'auction.cancelled', targetType: 'auction' },
+      order: { createdAt: 'DESC' },
+      skip: 10,
+      take: 10,
+    });
+    expect(res).toEqual({
+      data: [{ id: 'log-1' }],
+      total: 1,
+      page: 2,
+      limit: 10,
+      totalPages: 1,
+    });
   });
 
   it('searches users by name or email with escaped LIKE wildcards and safe select', async () => {
@@ -273,7 +350,11 @@ describe('AdminService (P1 guards)', () => {
     };
     dataSource.createQueryRunner.mockReturnValueOnce(qr);
 
-    await service.cancelAuction('auction-2');
+    await service.cancelAuction('auction-2', {
+      actorId: 'admin-1',
+      reason: 'Counterfeit item',
+      ipAddress: '10.0.0.1',
+    });
 
     expect(qr.manager.createQueryBuilder).toHaveBeenCalledWith(Bid, 'bid');
     expect(qb.select).toHaveBeenCalledWith('DISTINCT bid.bidderId', 'bidderId');
@@ -297,6 +378,19 @@ describe('AdminService (P1 guards)', () => {
           bidderIds: ['bidder-1', 'bidder-2'],
           cancelledBy: 'admin',
         },
+      }),
+    );
+    expect(qr.manager.save).toHaveBeenCalledWith(
+      AuditLog,
+      expect.objectContaining({
+        actorId: 'admin-1',
+        action: 'auction.cancelled',
+        targetType: 'auction',
+        targetId: 'auction-2',
+        beforeState: { status: AuctionStatus.ACTIVE },
+        afterState: { status: AuctionStatus.CANCELLED },
+        reason: 'Counterfeit item',
+        ipAddress: '10.0.0.1',
       }),
     );
     expect(qr.commitTransaction).toHaveBeenCalled();

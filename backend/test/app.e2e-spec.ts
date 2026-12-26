@@ -41,7 +41,19 @@ describe('API Pipeline & Guards (E2E)', () => {
         { provide: getQueueToken('auctions'), useValue: queueMock },
         { provide: AuctionsService, useValue: auctionsServiceMock },
         { provide: AuctionsGateway, useValue: { server: auctionsGatewayServerMock } },
-        { provide: AdminService, useValue: { getStats: jest.fn().mockResolvedValue({ totalUsers: 1 }) } },
+        {
+          provide: AdminService,
+          useValue: {
+            getStats: jest.fn().mockResolvedValue({ totalUsers: 1 }),
+            getAuditLogs: jest.fn().mockResolvedValue({
+              data: [],
+              total: 0,
+              page: 1,
+              limit: 20,
+              totalPages: 0,
+            }),
+          },
+        },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -95,6 +107,27 @@ describe('API Pipeline & Guards (E2E)', () => {
       .set('Authorization', 'Bearer mock')
       .set('x-test-role', 'admin')
       .expect(200);
+  });
+
+  it('GET /admin/audit-logs blocks non-admins and returns paginated audit logs for admins', async () => {
+    await request(app.getHttpServer())
+      .get('/admin/audit-logs')
+      .set('Authorization', 'Bearer mock')
+      .expect(403);
+
+    const res = await request(app.getHttpServer())
+      .get('/admin/audit-logs?page=1&limit=20')
+      .set('Authorization', 'Bearer mock')
+      .set('x-test-role', 'admin')
+      .expect(200);
+
+    expect(res.body).toEqual({
+      data: [],
+      total: 0,
+      page: 1,
+      limit: 20,
+      totalPages: 0,
+    });
   });
 
   it('DELETE /auctions/:id emits auctionEnded to room after deleting', async () => {
