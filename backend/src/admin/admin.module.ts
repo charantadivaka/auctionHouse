@@ -7,6 +7,7 @@ import { AdminService } from './admin.service';
 import { AdminController } from './admin.controller';
 
 import { AuctionsModule } from '../auctions/auctions.module';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
   imports: [
@@ -14,6 +15,7 @@ import { AuctionsModule } from '../auctions/auctions.module';
     // BUG-07: Import the auctions queue so AdminService can remove jobs on cancel
     BullModule.registerQueue({ name: 'auctions' }),
     AuctionsModule,
+    OutboxModule,
   ],
   providers: [AdminService],
   controllers: [AdminController],

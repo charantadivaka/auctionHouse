@@ -17,8 +17,10 @@ import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
-import { NotificationType } from '../notifications/notification.entity';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
+import { enqueueOutboxEvent } from '../outbox/outbox.helper';
+import { OUTBOX_AGGREGATE_AUCTION, OutboxEventType } from '../outbox/outbox-event.types';
+import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { sanitizeAuction } from '../common/utils/auction-sanitizer.util';
 import { escapeLikePattern } from '../common/utils/sql.util';
 import { WS_USER_BANNED_KEY_PREFIX } from '../common/utils/ws-auth.util';
@@ -37,6 +39,7 @@ export class AdminService {
     private notificationsGateway: NotificationsGateway,
     private auctionsGateway: AuctionsGateway,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
+    @Optional() private readonly outboxRelayService?: OutboxRelayService,
   ) {}
 
   async getStats() {
@@ -162,6 +165,34 @@ export class AdminService {
       prevEndTimeMs = auction.endTime ? new Date(auction.endTime).getTime() : null;
       auction.status = AuctionStatus.CANCELLED;
       saved = await queryRunner.manager.save(Auction, auction);
+
+      let bidderIds: string[] = [];
+      if (typeof queryRunner.manager.createQueryBuilder === 'function') {
+        const qb = queryRunner.manager
+          .createQueryBuilder(Bid, 'bid')
+          .select('DISTINCT bid.bidderId', 'bidderId')
+          .where('bid.auctionId = :auctionId', { auctionId: saved.id });
+        if (saved.creator?.id) {
+          qb.andWhere('bid.bidderId != :creatorId', { creatorId: saved.creator.id });
+        }
+        const bidderRows: Array<{ bidderId: string }> = await qb.getRawMany();
+        bidderIds = bidderRows.map((row) => row.bidderId).filter(Boolean);
+      }
+
+      await enqueueOutboxEvent(queryRunner.manager, {
+        aggregateType: OUTBOX_AGGREGATE_AUCTION,
+        aggregateId: saved.id,
+        eventType: OutboxEventType.AUCTION_CANCELLED,
+        payload: {
+          auctionId: saved.id,
+          auctionTitle: saved.title,
+          sellerId: saved.creator?.id ?? null,
+          prevEndTimeMs,
+          bidderIds,
+          cancelledBy: 'admin',
+        },
+      });
+
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -170,64 +201,14 @@ export class AdminService {
       await queryRunner.release();
     }
 
-    // Remove scheduled BullMQ jobs after DB commit
-    if (prevEndTimeMs !== null) {
-      await this.auctionsQueue.remove(`auction-${auctionId}-${prevEndTimeMs}`).catch(() => null);
-    }
-    await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
-    await this.auctionsQueue.remove(`activate-auction-${auctionId}`).catch(() => null);
-
-    // Notify connected clients via WebSocket
+    // Notify connected clients via WebSocket immediately
     if (this.auctionsGateway?.server) {
       this.auctionsGateway.server
         .to(`auction-${auctionId}`)
         .emit('auctionEnded', sanitizeAuction(saved));
     }
 
-    if (saved.creator?.id) {
-      try {
-        const notif = await this.notificationsService.create(
-          saved.creator.id,
-          NotificationType.AUCTION_ENDING,
-          `Your auction "${saved.title}" was cancelled by an administrator.`,
-          saved.id,
-        );
-        this.notificationsGateway.sendNotificationToUser(saved.creator.id, notif);
-      } catch {
-        // Notification failure should not block admin action
-      }
-    }
-
-    if (typeof this.dataSource?.getRepository === 'function') {
-      try {
-        const qb = this.dataSource
-          .getRepository(Bid)
-          .createQueryBuilder('bid')
-          .select('DISTINCT bid.bidderId', 'bidderId')
-          .where('bid.auctionId = :auctionId', { auctionId: saved.id });
-
-        if (saved.creator?.id) {
-          qb.andWhere('bid.bidderId != :creatorId', { creatorId: saved.creator.id });
-        }
-
-        const bidderRows: Array<{ bidderId: string }> = await qb.getRawMany();
-        for (const row of bidderRows) {
-          if (!row.bidderId) continue;
-          try {
-            const bidderNotif = await this.notificationsService.create(
-              row.bidderId,
-              NotificationType.AUCTION_LOST,
-              `The auction "${saved.title}" you bid on was cancelled by an administrator.`,
-              saved.id,
-            );
-            this.notificationsGateway.sendNotificationToUser(row.bidderId, bidderNotif);
-          } catch {
-            // Individual bidder notification failure should not skip remaining bidders
-          }
-        }
-      } catch {
-        // Notification query failure should not block admin action
-      }
-    }
+    // Opportunistic immediate drain after commit; failures are safely retried by OutboxProcessor
+    await this.outboxRelayService?.processPendingEvents().catch(() => null);
   }
 }

@@ -11,6 +11,9 @@ import {
 import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { IdempotencyKey } from '../bids/idempotency-key.entity';
+import { OutboxEvent } from '../outbox/outbox-event.entity';
+import { OutboxEventType } from '../outbox/outbox-event.types';
+import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { User } from '../users/user.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
@@ -120,6 +123,15 @@ describe('AuctionsService', () => {
     deleteImageByUrl: jest.fn().mockResolvedValue(undefined),
   };
 
+  const outboxRelayService = {
+    processPendingEvents: jest.fn().mockResolvedValue({
+      claimed: 0,
+      processed: 0,
+      retried: 0,
+      deadLettered: 0,
+    }),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
 
@@ -133,6 +145,7 @@ describe('AuctionsService', () => {
         { provide: NotificationsGateway, useValue: notificationsGateway },
         { provide: 'REDIS_CLIENT', useValue: redis },
         { provide: CloudinaryService, useValue: cloudinaryService },
+        { provide: OutboxRelayService, useValue: outboxRelayService },
       ],
     }).compile();
 
@@ -510,7 +523,7 @@ describe('AuctionsService', () => {
       expect(qr.release).toHaveBeenCalled();
     });
 
-    it('should emit NEW_BID notification to seller on valid bid', async () => {
+    it('should record BidPlaced outbox event inside transaction on valid bid', async () => {
       const auction = makeAuction({
         status: AuctionStatus.ACTIVE,
         auctionType: AuctionType.MANUAL,
@@ -540,12 +553,20 @@ describe('AuctionsService', () => {
       repo.findOne.mockResolvedValue(auction);
 
       await service.placeBid('auction-1', 'bidder-1', 100);
-      expect(notificationsService.create).toHaveBeenCalledWith(
-        'seller-1',
-        'new_bid',
-        expect.stringContaining('New bid of $100.00'),
-        'auction-1',
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        OutboxEvent,
+        expect.objectContaining({
+          aggregateType: 'auction',
+          aggregateId: 'auction-1',
+          eventType: OutboxEventType.BID_PLACED,
+          payload: expect.objectContaining({
+            auctionId: 'auction-1',
+            sellerId: 'seller-1',
+            amount: 100,
+          }),
+        }),
       );
+      expect(outboxRelayService.processPendingEvents).toHaveBeenCalled();
     });
   });
 
@@ -645,7 +666,7 @@ describe('AuctionsService', () => {
           findOne: jest.fn().mockResolvedValueOnce(auction).mockResolvedValueOnce(winningBid),
           save: jest.fn((_e, x) => Promise.resolve(x)),
           increment: jest.fn().mockResolvedValue(undefined),
-          create: jest.fn(),
+          create: jest.fn((_e, x) => x),
         },
       };
       dataSource.createQueryRunner.mockReturnValueOnce(qr);
@@ -663,7 +684,21 @@ describe('AuctionsService', () => {
         1,
       );
       expect(qr.manager.increment.mock.calls.map((c) => c[1].id)).toEqual(['seller-1', 'winner-1']);
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        OutboxEvent,
+        expect.objectContaining({
+          aggregateType: 'auction',
+          aggregateId: 'auction-1',
+          eventType: OutboxEventType.AUCTION_ENDED,
+          payload: expect.objectContaining({
+            status: AuctionStatus.SOLD,
+            winnerId: 'winner-1',
+            winnerAmount: 150,
+          }),
+        }),
+      );
       expect(qr.commitTransaction).toHaveBeenCalled();
+      expect(outboxRelayService.processPendingEvents).toHaveBeenCalled();
     });
 
     it('should roll back endAuction() if updating seller/winner counters fails', async () => {
@@ -1303,6 +1338,7 @@ describe('AuctionsService', () => {
       expect(res).toEqual({ auction: cachedPayload, replayed: true });
       expect(qr.rollbackTransaction).toHaveBeenCalled();
       expect(qr.manager.save).not.toHaveBeenCalled();
+      expect(outboxRelayService.processPendingEvents).not.toHaveBeenCalled();
       expect(notificationsService.create).not.toHaveBeenCalled();
     });
 

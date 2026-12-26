@@ -12,6 +12,7 @@ import { AuctionsController } from './auctions.controller';
 import { AuctionsGateway } from './auctions.gateway';
 import { AuctionProcessor } from './auction.processor';
 import { UploadsModule } from '../uploads/uploads.module';
+import { OutboxModule } from '../outbox/outbox.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { UploadsModule } from '../uploads/uploads.module';
     JwtModule,
     ConfigModule,
     UploadsModule,
+    OutboxModule,
   ],
   providers: [AuctionsService, AuctionsGateway, AuctionProcessor],
   controllers: [AuctionsController],

@@ -26,6 +26,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { NotificationType } from '../notifications/notification.entity';
 import { CloudinaryService } from '../uploads/cloudinary.service';
+import { enqueueOutboxEvent } from '../outbox/outbox.helper';
+import { OUTBOX_AGGREGATE_AUCTION, OutboxEventType } from '../outbox/outbox-event.types';
+import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { escapeLikePattern } from '../common/utils/sql.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
@@ -50,6 +53,7 @@ export class AuctionsService {
     private notificationsGateway: NotificationsGateway,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
     @Optional() private readonly cloudinaryService?: CloudinaryService,
+    @Optional() private readonly outboxRelayService?: OutboxRelayService,
   ) {}
 
   private toCents(value: number | string): number {
@@ -765,6 +769,21 @@ export class AuctionsService {
         await queryRunner.manager.save(IdempotencyKey, record);
       }
 
+      await enqueueOutboxEvent(queryRunner.manager, {
+        aggregateType: OUTBOX_AGGREGATE_AUCTION,
+        aggregateId: auctionId,
+        eventType: OutboxEventType.BID_PLACED,
+        payload: {
+          auctionId,
+          auctionTitle,
+          sellerId,
+          outbidUserId,
+          amount,
+          prevEndTimeMs,
+          extendedEndTimeMs,
+        },
+      });
+
       await queryRunner.commitTransaction();
     } catch (error: any) {
       await queryRunner.rollbackTransaction();
@@ -794,50 +813,8 @@ export class AuctionsService {
       await queryRunner.release();
     }
 
-    // Reschedule BullMQ endAuction job only AFTER DB commit succeeds
-    if (extendedEndTimeMs !== null) {
-      if (prevEndTimeMs !== null) {
-        await this.auctionsQueue.remove(`auction-${auctionId}-${prevEndTimeMs}`).catch(() => null);
-      }
-      await this.auctionsQueue.remove(`auction-${auctionId}`).catch(() => null);
-      const delay = Math.max(0, extendedEndTimeMs - Date.now());
-      await this.auctionsQueue
-        .add(
-          'endAuction',
-          { auctionId },
-          { delay, jobId: `auction-${auctionId}-${extendedEndTimeMs}` },
-        )
-        .catch((e) => new Logger(AuctionsService.name).error('Failed to add extended job:', e));
-    }
-
-    // Send notifications outside of transaction
-    if (outbidUserId) {
-      try {
-        const notif = await this.notificationsService.create(
-          outbidUserId,
-          NotificationType.OUTBID,
-          `You have been outbid on "${auctionTitle}".`,
-          auctionId,
-        );
-        this.notificationsGateway.sendNotificationToUser(outbidUserId, notif);
-      } catch {
-        // Notification failure must never fail a committed bid
-      }
-    }
-
-    if (sellerId) {
-      try {
-        const notifSeller = await this.notificationsService.create(
-          sellerId,
-          NotificationType.NEW_BID,
-          `New bid of $${amount.toFixed(2)} placed on "${auctionTitle}".`,
-          auctionId,
-        );
-        this.notificationsGateway.sendNotificationToUser(sellerId, notifSeller);
-      } catch {
-        // Notification failure must never fail a committed bid
-      }
-    }
+    // Opportunistic immediate drain after commit; failures are safely retried by OutboxProcessor
+    await this.outboxRelayService?.processPendingEvents().catch(() => null);
 
     // BUG-02: Use findOneInternal so returning after bid doesn't inflate viewCount
     const sanitized = this.sanitizeAuction(await this.findOneInternal(auctionId));
@@ -935,6 +912,35 @@ export class AuctionsService {
       }
 
       savedAuction = await queryRunner.manager.save(Auction, auction);
+
+      let losingBidderIds: string[] = [];
+      if (typeof queryRunner.manager.createQueryBuilder === 'function') {
+        const qb = queryRunner.manager
+          .createQueryBuilder(Bid, 'bid')
+          .select('DISTINCT bid.bidderId', 'bidderId')
+          .where('bid.auctionId = :auctionId', { auctionId });
+        if (winnerId) {
+          qb.andWhere('bid.bidderId != :winnerId', { winnerId });
+        }
+        const rows: Array<{ bidderId: string }> = await qb.getRawMany();
+        losingBidderIds = rows.map((row) => row.bidderId).filter(Boolean);
+      }
+
+      await enqueueOutboxEvent(queryRunner.manager, {
+        aggregateType: OUTBOX_AGGREGATE_AUCTION,
+        aggregateId: savedAuction.id,
+        eventType: OutboxEventType.AUCTION_ENDED,
+        payload: {
+          auctionId: savedAuction.id,
+          auctionTitle: savedAuction.title,
+          sellerId: savedAuction.creator?.id ?? null,
+          status: savedAuction.status,
+          winnerId,
+          winnerAmount,
+          losingBidderIds,
+        },
+      });
+
       await queryRunner.commitTransaction();
     } catch (error) {
       await queryRunner.rollbackTransaction();
@@ -943,79 +949,10 @@ export class AuctionsService {
       await queryRunner.release();
     }
 
-    // Notifications (non-critical, sent after commit)
-    if (savedAuction.status === AuctionStatus.SOLD && winnerId) {
-      try {
-        const notifWinner = await this.notificationsService.create(
-          winnerId,
-          NotificationType.AUCTION_WON,
-          `Congratulations! You won "${savedAuction.title}" for $${winnerAmount}.`,
-          savedAuction.id,
-        );
-        this.notificationsGateway.sendNotificationToUser(winnerId, notifWinner);
-
-        const notifSeller = await this.notificationsService.create(
-          savedAuction.creator.id,
-          NotificationType.AUCTION_WON,
-          `Your item "${savedAuction.title}" has sold to a bidder for $${winnerAmount}.`,
-          savedAuction.id,
-        );
-        this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
-      } catch {
-        // Notification failure must not crash auction resolution
-      }
-
-      await this.notifyLosingBidders(savedAuction.id, savedAuction.title, winnerId);
-    } else if (savedAuction.status === AuctionStatus.CANCELLED) {
-      try {
-        const notifSeller = await this.notificationsService.create(
-          savedAuction.creator.id,
-          NotificationType.AUCTION_ENDING, // Re-using type for ended
-          `Your auction "${savedAuction.title}" ended without a winner.`,
-          savedAuction.id,
-        );
-        this.notificationsGateway.sendNotificationToUser(savedAuction.creator.id, notifSeller);
-      } catch {
-        // Notification failure must not crash auction resolution
-      }
-
-      await this.notifyLosingBidders(savedAuction.id, savedAuction.title, null);
-    }
+    // Opportunistic immediate drain after commit; failures are safely retried by OutboxProcessor
+    await this.outboxRelayService?.processPendingEvents().catch(() => null);
 
     return this.sanitizeAuction(savedAuction);
-  }
-
-  private async notifyLosingBidders(
-    auctionId: string,
-    auctionTitle: string,
-    winnerId: string | null,
-  ): Promise<void> {
-    if (typeof this.dataSource?.getRepository !== 'function') return;
-    try {
-      const qb = this.dataSource
-        .getRepository(Bid)
-        .createQueryBuilder('bid')
-        .select('DISTINCT bid.bidderId', 'bidderId')
-        .where('bid.auctionId = :auctionId', { auctionId });
-
-      if (winnerId) {
-        qb.andWhere('bid.bidderId != :winnerId', { winnerId });
-      }
-
-      const rows: Array<{ bidderId: string }> = await qb.getRawMany();
-      for (const row of rows) {
-        if (!row.bidderId) continue;
-        const notif = await this.notificationsService.create(
-          row.bidderId,
-          NotificationType.AUCTION_LOST,
-          `The auction "${auctionTitle}" has ended. You did not win this time.`,
-          auctionId,
-        );
-        this.notificationsGateway.sendNotificationToUser(row.bidderId, notif);
-      }
-    } catch {
-      // Non-critical notification failure
-    }
   }
 
   // FEAT-01: Activate a PENDING auction — called by BullMQ activateAuction job

@@ -7,7 +7,9 @@ import { AdminService } from './admin.service';
 import { User, UserRole } from '../users/user.entity';
 import { Auction, AuctionStatus } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
-import { NotificationType } from '../notifications/notification.entity';
+import { OutboxEvent } from '../outbox/outbox-event.entity';
+import { OutboxEventType } from '../outbox/outbox-event.types';
+import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { AuctionsGateway } from '../auctions/auctions.gateway';
@@ -57,6 +59,15 @@ describe('AdminService (P1 guards)', () => {
     ),
   };
 
+  const outboxRelayService = {
+    processPendingEvents: jest.fn().mockResolvedValue({
+      claimed: 0,
+      processed: 0,
+      retried: 0,
+      deadLettered: 0,
+    }),
+  };
+
   beforeEach(async () => {
     jest.clearAllMocks();
     dataSource.getRepository = undefined;
@@ -71,6 +82,7 @@ describe('AdminService (P1 guards)', () => {
         { provide: NotificationsGateway, useValue: notificationsGateway },
         { provide: AuctionsGateway, useValue: auctionsGateway },
         { provide: 'REDIS_CLIENT', useValue: redis },
+        { provide: OutboxRelayService, useValue: outboxRelayService },
       ],
     }).compile();
 
@@ -126,6 +138,7 @@ describe('AdminService (P1 guards)', () => {
       release: jest.fn(),
       manager: {
         findOne: jest.fn().mockResolvedValue(activeAuction),
+        create: jest.fn((_e, entity) => entity),
         save: jest.fn((_e, entity) => Promise.resolve(entity)),
       },
     };
@@ -230,7 +243,7 @@ describe('AdminService (P1 guards)', () => {
     expect(callArg.take).toBe(20);
   });
 
-  it('notifies creator and all distinct active bidders when cancelling an auction', async () => {
+  it('records AuctionCancelled outbox event with distinct active bidders inside the transaction', async () => {
     const endTime = new Date(Date.now() + 60_000);
     const activeAuction = {
       id: 'auction-2',
@@ -238,6 +251,12 @@ describe('AdminService (P1 guards)', () => {
       status: AuctionStatus.ACTIVE,
       endTime,
       creator: { id: 'seller-1', name: 'Seller' },
+    };
+    const qb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([{ bidderId: 'bidder-1' }, { bidderId: 'bidder-2' }]),
     };
     const qr = {
       connect: jest.fn(),
@@ -247,27 +266,16 @@ describe('AdminService (P1 guards)', () => {
       release: jest.fn(),
       manager: {
         findOne: jest.fn().mockResolvedValue(activeAuction),
+        createQueryBuilder: jest.fn().mockReturnValue(qb),
+        create: jest.fn((_e, entity) => entity),
         save: jest.fn((_e, entity) => Promise.resolve(entity)),
       },
     };
     dataSource.createQueryRunner.mockReturnValueOnce(qr);
 
-    const qb = {
-      select: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      getRawMany: jest.fn().mockResolvedValue([{ bidderId: 'bidder-1' }, { bidderId: 'bidder-2' }]),
-    };
-    const bidRepo = { createQueryBuilder: jest.fn().mockReturnValue(qb) };
-    dataSource.getRepository = jest.fn((entity) => (entity === Bid ? bidRepo : undefined));
-
-    notificationsService.create
-      .mockResolvedValueOnce({ id: 'notif-seller' })
-      .mockRejectedValueOnce(new Error('transient error'))
-      .mockResolvedValueOnce({ id: 'notif-bidder-2' });
-
     await service.cancelAuction('auction-2');
 
+    expect(qr.manager.createQueryBuilder).toHaveBeenCalledWith(Bid, 'bid');
     expect(qb.select).toHaveBeenCalledWith('DISTINCT bid.bidderId', 'bidderId');
     expect(qb.where).toHaveBeenCalledWith('bid.auctionId = :auctionId', {
       auctionId: 'auction-2',
@@ -275,30 +283,23 @@ describe('AdminService (P1 guards)', () => {
     expect(qb.andWhere).toHaveBeenCalledWith('bid.bidderId != :creatorId', {
       creatorId: 'seller-1',
     });
-
-    expect(notificationsService.create).toHaveBeenCalledWith(
-      'seller-1',
-      NotificationType.AUCTION_ENDING,
-      'Your auction "Vintage Camera" was cancelled by an administrator.',
-      'auction-2',
+    expect(qr.manager.save).toHaveBeenCalledWith(
+      OutboxEvent,
+      expect.objectContaining({
+        aggregateType: 'auction',
+        aggregateId: 'auction-2',
+        eventType: OutboxEventType.AUCTION_CANCELLED,
+        payload: {
+          auctionId: 'auction-2',
+          auctionTitle: 'Vintage Camera',
+          sellerId: 'seller-1',
+          prevEndTimeMs: endTime.getTime(),
+          bidderIds: ['bidder-1', 'bidder-2'],
+          cancelledBy: 'admin',
+        },
+      }),
     );
-    expect(notificationsService.create).toHaveBeenCalledWith(
-      'bidder-1',
-      NotificationType.AUCTION_LOST,
-      'The auction "Vintage Camera" you bid on was cancelled by an administrator.',
-      'auction-2',
-    );
-    expect(notificationsService.create).toHaveBeenCalledWith(
-      'bidder-2',
-      NotificationType.AUCTION_LOST,
-      'The auction "Vintage Camera" you bid on was cancelled by an administrator.',
-      'auction-2',
-    );
-    expect(notificationsGateway.sendNotificationToUser).toHaveBeenCalledWith('seller-1', {
-      id: 'notif-seller',
-    });
-    expect(notificationsGateway.sendNotificationToUser).toHaveBeenCalledWith('bidder-2', {
-      id: 'notif-bidder-2',
-    });
+    expect(qr.commitTransaction).toHaveBeenCalled();
+    expect(outboxRelayService.processPendingEvents).toHaveBeenCalled();
   });
 });
