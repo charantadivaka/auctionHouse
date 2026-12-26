@@ -50,4 +50,14 @@ export class HealthController {
 
     return payload;
   }
+
+  @ApiOperation({ summary: 'Return authoritative server timestamp for client clock sync' })
+  @Get('time')
+  getServerTime() {
+    const epochMs = Date.now();
+    return {
+      serverTime: new Date(epochMs).toISOString(),
+      epochMs,
+    };
+  }
 }

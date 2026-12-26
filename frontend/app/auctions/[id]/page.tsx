@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api, getApiErrorMessage } from '@/lib/api';
+import { syncServerClock } from '@/lib/clock';
 import { socketManager } from '@/lib/socket';
 import Navbar from '@/components/Navbar';
 import CountdownTimer from '@/components/CountdownTimer';
@@ -374,6 +375,12 @@ export default function AuctionDetails() {
       socket.emit('joinAuction', id);
       if (isReconnect) {
         syncAuctionAndBids().catch(() => {});
+        void syncServerClock(true);
+        if (currentUserIdRef.current) {
+          api.get(`/auctions/${id}/proxy-bid/mine`).then((r) => {
+            setMyProxyBid(r.data || null);
+          }).catch(() => {});
+        }
       }
       isReconnect = true;
     };

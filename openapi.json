@@ -1,0 +1,2825 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/auth/register": {
+      "post": {
+        "operationId": "AuthController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User registered. A verification email is sent."
+          },
+          "409": {
+            "description": "Email already in use."
+          }
+        },
+        "summary": "Register a new user account",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "description": "Validates credentials and sends a one-time OTP to the email. Use /auth/verify-otp to complete login.",
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OTP sent to email."
+          },
+          "401": {
+            "description": "Invalid credentials."
+          }
+        },
+        "summary": "Login (step 1 of 2)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/verify-otp": {
+      "post": {
+        "description": "Submit the OTP from your email. Sets an HttpOnly refresh cookie and returns access JWT.",
+        "operationId": "AuthController_verifyOtp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOtpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns { token, user } and sets HttpOnly cookie."
+          },
+          "401": {
+            "description": "Invalid or expired OTP."
+          }
+        },
+        "summary": "Verify OTP (step 2 of 2)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/resend-otp": {
+      "post": {
+        "description": "Regenerates and resends the login OTP.",
+        "operationId": "AuthController_resendOtp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendOtpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resend OTP email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "description": "Exchange a valid HttpOnly refresh cookie (or body token) for a new access token.",
+        "operationId": "AuthController_refresh",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns new { token } and rotates HttpOnly cookie."
+          }
+        },
+        "summary": "Refresh access token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Logout and revoke refresh token",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "description": "Returns the full profile of the authenticated user.",
+        "operationId": "AuthController_getProfile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "User profile."
+          },
+          "401": {
+            "description": "Not authenticated."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get current user profile",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/forgot-password": {
+      "post": {
+        "operationId": "AuthController_forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reset email sent if account exists."
+          }
+        },
+        "summary": "Request a password reset email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/reset-password": {
+      "post": {
+        "operationId": "AuthController_resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password updated successfully."
+          }
+        },
+        "summary": "Reset password using token from email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/verify-email": {
+      "post": {
+        "operationId": "AuthController_verifyEmail",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Verify email address using token from email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/resend-verification": {
+      "post": {
+        "operationId": "AuthController_resendVerification",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Resend email verification link",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/providers": {
+      "get": {
+        "description": "Reports whether optional third-party OAuth providers (e.g. Google) are configured.",
+        "operationId": "AuthController_getProviders",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List enabled authentication providers",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/google": {
+      "get": {
+        "description": "Redirects to Google OAuth consent screen.",
+        "operationId": "AuthController_googleAuth",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Initiate Google OAuth login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/google/callback": {
+      "get": {
+        "description": "Handled by Google. Issues a one-time exchange code and redirects to frontend.",
+        "operationId": "AuthController_googleAuthRedirect",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Google OAuth callback",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/google/exchange": {
+      "post": {
+        "description": "Exchanges the short-lived code from /auth/google/callback for an access JWT and HttpOnly refresh cookie.",
+        "operationId": "AuthController_exchangeGoogleCode",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleExchangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Returns { token, user } and sets HttpOnly cookie."
+          },
+          "401": {
+            "description": "Invalid or expired OAuth code."
+          }
+        },
+        "summary": "Exchange Google OAuth one-time code",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/users": {
+      "get": {
+        "description": "Paginated list of all registered users. Admin role required.",
+        "operationId": "UsersController_findAll",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "[Admin] List all users",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/me/dashboard": {
+      "get": {
+        "description": "Returns summary stats: active auctions, won auctions, total bids, etc.",
+        "operationId": "UsersController_getMyDashboard",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get dashboard stats for the current user",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/me": {
+      "patch": {
+        "operationId": "UsersController_updateProfile",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update current user profile",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}": {
+      "get": {
+        "operationId": "UsersController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public user profile (no sensitive fields)."
+          },
+          "404": {
+            "description": "User not found."
+          }
+        },
+        "summary": "Get a user public profile by ID",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/auctions": {
+      "get": {
+        "operationId": "UsersController_getAuctionHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get a user's auction history",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/followers": {
+      "get": {
+        "operationId": "UsersController_getFollowers",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get a user's followers",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/following": {
+      "get": {
+        "operationId": "UsersController_getFollowing",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get users that a user is following",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/is-following": {
+      "get": {
+        "operationId": "UsersController_isFollowing",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Target user UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Check if you are following a user",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/users/{id}/follow": {
+      "post": {
+        "operationId": "UsersController_follow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID to follow",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Follow a user",
+        "tags": [
+          "users"
+        ]
+      },
+      "delete": {
+        "operationId": "UsersController_unfollow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID to unfollow",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Unfollow a user",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/auctions": {
+      "post": {
+        "description": "Creates an auction listing. The authenticated user becomes the seller.",
+        "operationId": "AuctionsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAuctionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Auction created successfully."
+          },
+          "400": {
+            "description": "Invalid input (e.g. end time in the past)."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Create a new auction",
+        "tags": [
+          "auctions"
+        ]
+      },
+      "get": {
+        "description": "Returns a paginated, filterable list of auctions.",
+        "operationId": "AuctionsController_findAll",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Full-text search on title and description",
+            "schema": {
+              "example": "rolex",
+              "type": "string"
+            }
+          },
+          {
+            "name": "seller",
+            "required": false,
+            "in": "query",
+            "description": "Filter by seller user ID",
+            "schema": {
+              "example": "uuid-of-seller",
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "description": "Filter by category name or ID",
+            "schema": {
+              "example": "Electronics",
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "active",
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "sold",
+                "cancelled"
+              ]
+            }
+          },
+          {
+            "name": "condition",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "good",
+              "type": "string",
+              "enum": [
+                "new",
+                "like_new",
+                "good",
+                "fair",
+                "poor"
+              ]
+            }
+          },
+          {
+            "name": "auctionType",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": "timed",
+              "type": "string",
+              "enum": [
+                "timed",
+                "manual"
+              ]
+            }
+          },
+          {
+            "name": "minPrice",
+            "required": false,
+            "in": "query",
+            "description": "Minimum current price filter (USD)",
+            "schema": {
+              "minimum": 0,
+              "maximum": 99999999.99,
+              "example": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "maxPrice",
+            "required": false,
+            "in": "query",
+            "description": "Maximum current price filter (USD)",
+            "schema": {
+              "minimum": 0,
+              "maximum": 99999999.99,
+              "example": 5000,
+              "type": "number"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "description": "Sort order for results",
+            "schema": {
+              "example": "ending_soon",
+              "type": "string",
+              "enum": [
+                "price_asc",
+                "price_desc",
+                "ending_soon",
+                "most_bids",
+                "newest",
+                "most_viewed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated auction list."
+          }
+        },
+        "summary": "List all auctions",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/mine": {
+      "get": {
+        "description": "Returns the auctions created by the currently authenticated user.",
+        "operationId": "AuctionsController_findMine",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 4,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get current user's auctions",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}": {
+      "get": {
+        "operationId": "AuctionsController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "example": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Auction found."
+          },
+          "404": {
+            "description": "Auction not found."
+          }
+        },
+        "summary": "Get a single auction by ID",
+        "tags": [
+          "auctions"
+        ]
+      },
+      "patch": {
+        "description": "Only the auction creator can update. Cannot update active/ended auctions.",
+        "operationId": "AuctionsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAuctionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Update an auction",
+        "tags": [
+          "auctions"
+        ]
+      },
+      "delete": {
+        "description": "Auction creator or admin can delete. Cannot delete active auctions with bids.",
+        "operationId": "AuctionsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Delete an auction",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/bid": {
+      "post": {
+        "description": "Places a bid via REST. Emits real-time WebSocket event to all room participants.",
+        "operationId": "AuctionsController_placeBid",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional client-generated key (1-128 chars) to safely retry bid placement.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceBidDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Bid placed successfully (or replayed safely)."
+          },
+          "400": {
+            "description": "Invalid bid amount or auction not active."
+          },
+          "409": {
+            "description": "Idempotency-Key reused with a different payload."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Place a bid on an active auction",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/proxy-bid/mine": {
+      "get": {
+        "description": "Never exposes other bidders’ secret max bid amounts.",
+        "operationId": "AuctionsController_getMyProxyBid",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get the authenticated user’s own proxy max bid for an auction",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/proxy-bid": {
+      "post": {
+        "description": "Automatically bids by minimum increment against competing bids without revealing maxAmount.",
+        "operationId": "AuctionsController_placeProxyBid",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceProxyBidDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Proxy bid saved and resolved."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Place or raise a secret proxy/auto-bid on an active auction",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/end": {
+      "post": {
+        "description": "Seller can end their own auction before the scheduled end time.",
+        "operationId": "AuctionsController_manualEnd",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Manually end an auction early",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/buy-now": {
+      "post": {
+        "description": "Serialized under the auction row lock; closes the auction immediately.",
+        "operationId": "AuctionsController_buyNow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Auction purchased and marked as sold."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Instantly purchase an active auction at its Buy-It-Now price",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/auctions/{id}/pay": {
+      "post": {
+        "description": "Auction winner confirms payment. Updates payment status.",
+        "operationId": "AuctionsController_markAsPaid",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Mark auction as paid",
+        "tags": [
+          "auctions"
+        ]
+      }
+    },
+    "/uploads/image": {
+      "post": {
+        "description": "Uploads a single image (JPEG, PNG, WebP, GIF). Max 5 MB. Returns a permanent CDN URL (Cloudinary) or local URL (dev fallback).",
+        "operationId": "UploadsController_uploadImage",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Image file to upload"
+                  }
+                },
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Returns { url, filename }."
+          },
+          "400": {
+            "description": "Invalid file type or size."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Upload an image",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/uploads/presign": {
+      "post": {
+        "description": "Allows clients to upload images directly to Cloudinary without buffering bytes in API memory.",
+        "operationId": "UploadsController_createPresignedUpload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresignUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Returns signed direct-upload fields."
+          },
+          "503": {
+            "description": "Cloudinary is not configured."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Generate a short-lived pre-signed direct image upload payload",
+        "tags": [
+          "uploads"
+        ]
+      }
+    },
+    "/bids/auction/{auctionId}": {
+      "get": {
+        "description": "Returns all bids placed on a given auction, paginated, sorted by highest amount then time.",
+        "operationId": "BidsController_findByAuction",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated bid list."
+          }
+        },
+        "summary": "Get bid history for an auction",
+        "tags": [
+          "bids"
+        ]
+      }
+    },
+    "/bids/me": {
+      "get": {
+        "description": "Returns all bids placed by the authenticated user across all auctions.",
+        "operationId": "BidsController_findMyBids",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated bid list."
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get current user's bid history",
+        "tags": [
+          "bids"
+        ]
+      }
+    },
+    "/categories": {
+      "get": {
+        "operationId": "CategoriesController_findAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "List all auction categories",
+        "tags": [
+          "categories"
+        ]
+      },
+      "post": {
+        "operationId": "CategoriesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCategoryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Create a new category (admin)",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
+    "/categories/{id}": {
+      "get": {
+        "operationId": "CategoriesController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Category UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get a category by ID",
+        "tags": [
+          "categories"
+        ]
+      }
+    },
+    "/notifications/unread-count": {
+      "get": {
+        "operationId": "NotificationsController_getUnreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get unread notification count for current user",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications": {
+      "get": {
+        "operationId": "NotificationsController_getMyNotifications",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "required": false,
+            "in": "query",
+            "description": "Filter to unread notifications only",
+            "schema": {
+              "example": "true",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get paginated notifications for current user",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/read-all": {
+      "patch": {
+        "operationId": "NotificationsController_markAllAsRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Mark all notifications as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/notifications/{id}/read": {
+      "patch": {
+        "operationId": "NotificationsController_markAsRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Notification UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Mark a notification as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/watchlist": {
+      "get": {
+        "operationId": "WatchlistController_getMyWatchlist",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get current user's watchlisted auctions",
+        "tags": [
+          "watchlist"
+        ]
+      }
+    },
+    "/watchlist/check/{auctionId}": {
+      "get": {
+        "operationId": "WatchlistController_checkWatchlist",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Check whether an auction is in the current user watchlist",
+        "tags": [
+          "watchlist"
+        ]
+      }
+    },
+    "/watchlist/{auctionId}": {
+      "post": {
+        "operationId": "WatchlistController_addToWatchlist",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Add an auction to watchlist",
+        "tags": [
+          "watchlist"
+        ]
+      },
+      "delete": {
+        "operationId": "WatchlistController_removeFromWatchlist",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Remove an auction from watchlist",
+        "tags": [
+          "watchlist"
+        ]
+      }
+    },
+    "/ratings/auction/{auctionId}/mine": {
+      "get": {
+        "operationId": "RatingsController_getMyRatingForAuction",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get current user's rating for an auction",
+        "tags": [
+          "ratings"
+        ]
+      }
+    },
+    "/ratings/seller/{sellerId}": {
+      "get": {
+        "operationId": "RatingsController_getSellerRatings",
+        "parameters": [
+          {
+            "name": "sellerId",
+            "required": true,
+            "in": "path",
+            "description": "Seller user UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Get paginated ratings for a seller",
+        "tags": [
+          "ratings"
+        ]
+      }
+    },
+    "/ratings": {
+      "post": {
+        "operationId": "RatingsController_createRating",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRatingDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Submit a seller rating for a completed auction",
+        "tags": [
+          "ratings"
+        ]
+      }
+    },
+    "/admin/stats": {
+      "get": {
+        "operationId": "AdminController_getStats",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get platform-wide admin statistics",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "operationId": "AdminController_getAllUsers",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Case-insensitive search by user name or email",
+            "schema": {
+              "example": "alice",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List users with pagination and search (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/users/{id}/toggle-status": {
+      "patch": {
+        "operationId": "AdminController_toggleUserStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminActionReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Ban or unban a user account (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/auctions/{id}/cancel": {
+      "patch": {
+        "operationId": "AdminController_cancelAuction",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminActionReasonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Cancel an active or pending auction (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/audit-logs": {
+      "get": {
+        "operationId": "AdminController_getAuditLogs",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "description": "Page number (1-indexed)",
+            "schema": {
+              "minimum": 1,
+              "example": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque base64url keyset cursor for cursor-based pagination (replaces page)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "required": false,
+            "in": "query",
+            "description": "Filter by audit action name",
+            "schema": {
+              "example": "auction.cancelled",
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetType",
+            "required": false,
+            "in": "query",
+            "description": "Filter by target entity type (e.g. user, auction)",
+            "schema": {
+              "example": "auction",
+              "type": "string"
+            }
+          },
+          {
+            "name": "targetId",
+            "required": false,
+            "in": "query",
+            "description": "Filter by target entity UUID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "actorId",
+            "required": false,
+            "in": "query",
+            "description": "Filter by admin actor UUID",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "List immutable admin audit logs (admin)",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/chat/{auctionId}": {
+      "get": {
+        "operationId": "ChatController_getMessages",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Results per page (1-100)",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "example": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get recent chat messages for an auction room",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "HealthController_check",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Service liveness and readiness health check",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/health/time": {
+      "get": {
+        "operationId": "HealthController_getServerTime",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Return authoritative server timestamp for client clock sync",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/payments/auctions/{auctionId}/intent": {
+      "post": {
+        "operationId": "PaymentsController_createIntent",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Create or retrieve a payment intent for a won auction",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/payments/auctions/{auctionId}/ledger": {
+      "get": {
+        "operationId": "PaymentsController_getLedger",
+        "parameters": [
+          {
+            "name": "auctionId",
+            "required": true,
+            "in": "path",
+            "description": "Auction UUID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "JWT": []
+          }
+        ],
+        "summary": "Get the double-entry payment ledger for an auction",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/payments/webhooks/{provider}": {
+      "post": {
+        "operationId": "PaymentsController_handleWebhook",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "example": "mock",
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-payment-signature",
+            "in": "header",
+            "description": "HMAC-SHA256 hex digest of the webhook payload",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Process a signed, idempotent payment provider webhook",
+        "tags": [
+          "payments"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "AuctionHouse API",
+    "description": "Real-time bidding marketplace API. Use the Authorize button to set your JWT token.",
+    "version": "1.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "auth",
+      "description": "Authentication & authorization"
+    },
+    {
+      "name": "auctions",
+      "description": "Auction management & bidding"
+    },
+    {
+      "name": "bids",
+      "description": "Bid history"
+    },
+    {
+      "name": "categories",
+      "description": "Auction categories"
+    },
+    {
+      "name": "chat",
+      "description": "Live auction chat messages"
+    },
+    {
+      "name": "users",
+      "description": "User profiles & social features"
+    },
+    {
+      "name": "notifications",
+      "description": "User notifications"
+    },
+    {
+      "name": "ratings",
+      "description": "Seller ratings & reviews"
+    },
+    {
+      "name": "watchlist",
+      "description": "Auction watchlist"
+    },
+    {
+      "name": "uploads",
+      "description": "Media uploads"
+    },
+    {
+      "name": "admin",
+      "description": "Admin-only operations"
+    },
+    {
+      "name": "payments",
+      "description": "Payment intents, webhooks, and double-entry ledger"
+    },
+    {
+      "name": "health",
+      "description": "Service health checks"
+    }
+  ],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "JWT": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "in": "header"
+      }
+    },
+    "schemas": {
+      "RegisterDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Charan Tadivaka",
+            "minLength": 2,
+            "maxLength": 60
+          },
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "password": {
+            "type": "string",
+            "example": "MyStr0ngP@ssword",
+            "minLength": 8,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "password"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "password": {
+            "type": "string",
+            "example": "MyStr0ngP@ssword"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "VerifyOtpDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "otp": {
+            "type": "string",
+            "example": "482910"
+          },
+          "challengeToken": {
+            "type": "string",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+          }
+        },
+        "required": [
+          "email",
+          "otp",
+          "challengeToken"
+        ]
+      },
+      "ResendOtpDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "challengeToken": {
+            "type": "string",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+          }
+        },
+        "required": [
+          "email",
+          "challengeToken"
+        ]
+      },
+      "RefreshTokenDto": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "description": "Optional fallback when not sent via HttpOnly refreshToken cookie"
+          }
+        }
+      },
+      "ForgotPasswordDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ResetPasswordDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "token": {
+            "type": "string",
+            "example": "abc123token"
+          },
+          "newPassword": {
+            "type": "string",
+            "example": "NewStr0ngP@ss",
+            "minLength": 8,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "email",
+          "token",
+          "newPassword"
+        ]
+      },
+      "VerifyEmailDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "charan@example.com"
+          },
+          "token": {
+            "type": "string",
+            "example": "abc123token"
+          }
+        },
+        "required": [
+          "email",
+          "token"
+        ]
+      },
+      "GoogleExchangeDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "9f8e7d6c5b4a..."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Charan Tadivaka",
+            "minLength": 2,
+            "maxLength": 60
+          },
+          "bio": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 30
+          },
+          "avatarUrl": {
+            "type": "object",
+            "example": "https://example.com/avatar.jpg",
+            "nullable": true
+          }
+        }
+      },
+      "CreateAuctionDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Vintage Rolex Submariner",
+            "minLength": 3,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "example": "A pristine 1969 Rolex Submariner in original condition...",
+            "minLength": 10,
+            "maxLength": 2000
+          },
+          "images": {
+            "example": [
+              "https://example.com/image1.jpg"
+            ],
+            "maxItems": 5,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "categoryId": {
+            "type": "string",
+            "example": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+            "format": "uuid"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "new",
+              "like_new",
+              "good",
+              "fair",
+              "poor"
+            ],
+            "example": "good"
+          },
+          "startingPrice": {
+            "type": "number",
+            "example": 500,
+            "minimum": 0.01,
+            "description": "Starting bid price in USD"
+          },
+          "minBidIncrement": {
+            "type": "number",
+            "example": 10,
+            "minimum": 0.01,
+            "description": "Minimum increment between bids"
+          },
+          "reservePrice": {
+            "type": "number",
+            "example": 1000,
+            "minimum": 0.01,
+            "description": "Hidden reserve price; auction only sells if this is met"
+          },
+          "buyNowPrice": {
+            "type": "number",
+            "example": 2500,
+            "minimum": 0.01,
+            "description": "Optional instant-purchase price that closes the auction immediately"
+          },
+          "startTime": {
+            "type": "string",
+            "example": "2026-12-01T10:00:00Z",
+            "description": "ISO 8601 — defaults to now if omitted"
+          },
+          "endTime": {
+            "type": "string",
+            "example": "2026-12-08T10:00:00Z",
+            "description": "ISO 8601 auction end time (required for timed auctions)"
+          },
+          "location": {
+            "type": "string",
+            "example": "New York, NY",
+            "maxLength": 120
+          },
+          "shippingInfo": {
+            "type": "string",
+            "example": "Ships worldwide via FedEx. Buyer pays shipping.",
+            "maxLength": 500
+          },
+          "auctionType": {
+            "type": "string",
+            "enum": [
+              "timed",
+              "manual"
+            ],
+            "example": "timed"
+          },
+          "maxAntiSnipeExtensions": {
+            "type": "number",
+            "example": 10,
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Maximum number of 30s anti-snipe extensions allowed (0 disables extensions)"
+          },
+          "videoUrl": {
+            "type": "string",
+            "example": "https://youtube.com/watch?v=example"
+          }
+        },
+        "required": [
+          "title",
+          "description",
+          "startingPrice"
+        ]
+      },
+      "PlaceBidDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "example": 150,
+            "description": "Bid amount in USD",
+            "minimum": 0.01,
+            "maximum": 99999999.99
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "PlaceProxyBidDto": {
+        "type": "object",
+        "properties": {
+          "maxAmount": {
+            "type": "number",
+            "example": 250,
+            "description": "Secret maximum auto-bid amount in USD",
+            "minimum": 0.01,
+            "maximum": 99999999.99
+          }
+        },
+        "required": [
+          "maxAmount"
+        ]
+      },
+      "UpdateAuctionDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PresignUploadDto": {
+        "type": "object",
+        "properties": {
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif"
+            ],
+            "example": "image/webp",
+            "description": "MIME type of the image to upload directly to object storage"
+          },
+          "fileSizeBytes": {
+            "type": "number",
+            "example": 102400,
+            "minimum": 1,
+            "maximum": 5242880,
+            "description": "File size in bytes (max 5 MB)"
+          }
+        },
+        "required": [
+          "contentType",
+          "fileSizeBytes"
+        ]
+      },
+      "CreateCategoryDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateRatingDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "AdminActionReasonDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Violated marketplace terms",
+            "description": "Optional moderation reason recorded in the audit log",
+            "maxLength": 500
+          }
+        }
+      }
+    }
+  }
+}

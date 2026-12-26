@@ -55,4 +55,13 @@ describe('HealthController', () => {
     pingMock.mockRejectedValueOnce(new Error('Redis down'));
     await expect(controller.check()).rejects.toThrow(ServiceUnavailableException);
   });
+
+  it('returns serverTime ISO string and epochMs for clock sync', () => {
+    const before = Date.now();
+    const res = controller.getServerTime();
+    const after = Date.now();
+    expect(res.epochMs).toBeGreaterThanOrEqual(before);
+    expect(res.epochMs).toBeLessThanOrEqual(after);
+    expect(new Date(res.serverTime).getTime()).toBe(res.epochMs);
+  });
 });

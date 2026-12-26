@@ -9,7 +9,8 @@ import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { createCorsOriginValidator, parseAllowedOrigins } from './common/utils/cors.util';
 import { parseTrustProxySetting } from './common/utils/proxy.util';
 import { createSecurityHeadersMiddlewares } from './common/utils/helmet.util';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { SwaggerModule } from '@nestjs/swagger';
+import { buildSwaggerDocument } from './openapi-builder';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -76,29 +77,7 @@ async function bootstrap() {
 
   // Swagger API docs — only in non-production environments
   if (configService.get<string>('NODE_ENV') !== 'production') {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('AuctionHouse API')
-      .setDescription(
-        'Real-time bidding marketplace API. Use the Authorize button to set your JWT token.',
-      )
-      .setVersion('1.0')
-      .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT', in: 'header' }, 'JWT')
-      .addTag('auth', 'Authentication & authorization')
-      .addTag('auctions', 'Auction management & bidding')
-      .addTag('bids', 'Bid history')
-      .addTag('categories', 'Auction categories')
-      .addTag('chat', 'Live auction chat messages')
-      .addTag('users', 'User profiles & social features')
-      .addTag('notifications', 'User notifications')
-      .addTag('ratings', 'Seller ratings & reviews')
-      .addTag('watchlist', 'Auction watchlist')
-      .addTag('uploads', 'Media uploads')
-      .addTag('admin', 'Admin-only operations')
-      .addTag('payments', 'Payment intents, webhooks, and double-entry ledger')
-      .addTag('health', 'Service health checks')
-      .build();
-
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    const document = buildSwaggerDocument(app);
     SwaggerModule.setup('api/docs', app, document, {
       swaggerOptions: {
         persistAuthorization: true, // keeps the JWT across page refreshes
