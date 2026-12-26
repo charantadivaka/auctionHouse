@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
+import { encodeCursor } from '../common/utils/cursor.util';
 import { IdempotencyKey } from '../bids/idempotency-key.entity';
 import { ProxyBid } from '../bids/proxy-bid.entity';
 import { OutboxEvent } from '../outbox/outbox-event.entity';
@@ -830,6 +831,55 @@ describe('AuctionsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith('creator.name ILIKE :seller', {
         seller: '%Bob\\_100\\%%',
       });
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('auction."searchVector" @@ websearch_to_tsquery'),
+        expect.objectContaining({
+          tsSearch: '50%_watch\\',
+          rawSearch: '50%_watch\\',
+          likeSearch: '%50\\%\\_watch\\\\%',
+        }),
+      );
+      expect(qb.orderBy).toHaveBeenCalledWith(
+        expect.stringContaining('ts_rank_cd(auction."searchVector"'),
+        'DESC',
+      );
+    });
+
+    it('supports keyset cursor pagination on findAll() without OFFSET', async () => {
+      const id1 = '11111111-1111-4111-8111-111111111111';
+      const id2 = '22222222-2222-4222-8222-222222222222';
+      const id3 = '33333333-3333-4333-8333-333333333333';
+      const qb = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        addOrderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
+        getMany: jest
+          .fn()
+          .mockResolvedValue([
+            makeAuction({ id: id2, currentPrice: 200 }),
+            makeAuction({ id: id3, currentPrice: 300 }),
+          ]),
+      };
+      repo.createQueryBuilder.mockReturnValueOnce(qb);
+
+      const cursor = encodeCursor({ v: 100, id: id1 });
+      const res: any = await service.findAll({ sort: 'price_asc', limit: 1, cursor });
+
+      expect(qb.skip).not.toHaveBeenCalled();
+      expect(qb.take).toHaveBeenCalledWith(2);
+      expect(qb.andWhere).toHaveBeenCalledWith(
+        '(auction.currentPrice > :cursorVal OR (auction.currentPrice = :cursorVal AND auction.id > :cursorId))',
+        { cursorVal: 100, cursorId: id1 },
+      );
+      expect(res.hasMore).toBe(true);
+      expect(res.data).toHaveLength(1);
+      expect(res.nextCursor).toBeTruthy();
     });
   });
 

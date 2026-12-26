@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Post,
   UseInterceptors,
@@ -21,6 +22,7 @@ import {
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ConfigService } from '@nestjs/config';
 import { CloudinaryService } from './cloudinary.service';
+import { PresignUploadDto } from './dto/presign-upload.dto';
 import { Throttle } from '@nestjs/throttler';
 
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -156,5 +158,20 @@ export class UploadsController {
 
     const url = `${backendUrl}/uploads/${filename}`;
     return { url, filename };
+  }
+
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Generate a short-lived pre-signed direct image upload payload',
+    description:
+      'Allows clients to upload images directly to Cloudinary without buffering bytes in API memory.',
+  })
+  @ApiResponse({ status: 201, description: 'Returns signed direct-upload fields.' })
+  @ApiResponse({ status: 503, description: 'Cloudinary is not configured.' })
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @UseGuards(JwtAuthGuard)
+  @Post('presign')
+  createPresignedUpload(@Body() _dto: PresignUploadDto) {
+    return this.cloudinaryService.createPresignedUpload();
   }
 }

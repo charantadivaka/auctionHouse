@@ -2,12 +2,14 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { BidsService } from './bids.service';
 import { Bid } from './bid.entity';
+import { encodeCursor } from '../common/utils/cursor.util';
 
 describe('BidsService', () => {
   let service: BidsService;
 
   const bidsRepo = {
     findAndCount: jest.fn(),
+    createQueryBuilder: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -81,5 +83,33 @@ describe('BidsService', () => {
       expect.objectContaining({ id: 'a1', title: 'Watch', hasReservePrice: true }),
     );
     expect(res.data[1].auction).toBeNull();
+  });
+
+  it('findByAuction supports keyset cursor pagination with nextCursor and hasMore', async () => {
+    const id1 = '11111111-1111-4111-8111-111111111111';
+    const id2 = '22222222-2222-4222-8222-222222222222';
+    const id3 = '33333333-3333-4333-8333-333333333333';
+    const qb = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      orderBy: jest.fn().mockReturnThis(),
+      addOrderBy: jest.fn().mockReturnThis(),
+      take: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([
+        { id: id2, amount: 140, createdAt: new Date('2026-12-01T10:00:00Z'), bidder: null },
+        { id: id3, amount: 120, createdAt: new Date('2026-12-01T09:59:00Z'), bidder: null },
+      ]),
+    };
+    bidsRepo.createQueryBuilder.mockReturnValueOnce(qb);
+
+    const cursor = encodeCursor({ v: 150, t: '2026-12-01T10:01:00.000Z', id: id1 });
+    const res: any = await service.findByAuction('auction-1', 1, 1, cursor);
+
+    expect(qb.take).toHaveBeenCalledWith(2);
+    expect(res.hasMore).toBe(true);
+    expect(res.data).toHaveLength(1);
+    expect(res.data[0].id).toBe(id2);
+    expect(res.nextCursor).toBeTruthy();
   });
 });

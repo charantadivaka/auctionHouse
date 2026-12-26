@@ -9,7 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, Brackets, LessThanOrEqual, MoreThan, In } from 'typeorm';
+import { Repository, DataSource, LessThanOrEqual, MoreThan, In } from 'typeorm';
 import { createHash, randomUUID } from 'crypto';
 import type { Redis } from 'ioredis';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
@@ -32,6 +32,7 @@ import { enqueueOutboxEvent } from '../outbox/outbox.helper';
 import { OUTBOX_AGGREGATE_AUCTION, OutboxEventType } from '../outbox/outbox-event.types';
 import { OutboxRelayService } from '../outbox/outbox-relay.service';
 import { escapeLikePattern } from '../common/utils/sql.util';
+import { decodeCursor, encodeCursor } from '../common/utils/cursor.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
 const MAX_AUCTION_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -224,6 +225,7 @@ export class AuctionsService {
       sort,
       page = 1,
       limit = 12,
+      cursor,
     } = query;
 
     const qb = this.auctionsRepository
@@ -235,12 +237,12 @@ export class AuctionsService {
     if (trimmedSearch) {
       const escapedSearch = escapeLikePattern(trimmedSearch);
       qb.andWhere(
-        new Brackets((cb) => {
-          cb.where('auction.title ILIKE :search', { search: `%${escapedSearch}%` }).orWhere(
-            'auction.description ILIKE :search',
-            { search: `%${escapedSearch}%` },
-          );
-        }),
+        `(auction."searchVector" @@ websearch_to_tsquery('english', :tsSearch) OR similarity(auction.title, :rawSearch) >= 0.2 OR auction.title ILIKE :likeSearch OR auction.description ILIKE :likeSearch)`,
+        {
+          tsSearch: trimmedSearch,
+          rawSearch: trimmedSearch,
+          likeSearch: `%${escapedSearch}%`,
+        },
       );
     }
 
@@ -304,13 +306,94 @@ export class AuctionsService {
         qb.orderBy('auction.viewCount', 'DESC');
         break;
       case 'newest':
-      default:
         qb.orderBy('auction.createdAt', 'DESC');
+        break;
+      default:
+        if (trimmedSearch && !cursor) {
+          qb.orderBy(
+            `ts_rank_cd(auction."searchVector", websearch_to_tsquery('english', :tsSearch)) + similarity(auction.title, :rawSearch)`,
+            'DESC',
+          ).addOrderBy('auction.createdAt', 'DESC');
+        } else {
+          qb.orderBy('auction.createdAt', 'DESC');
+        }
         break;
     }
 
-    const pageNumber = Math.max(1, Number(page) || 1);
     const limitNumber = Math.min(100, Math.max(1, Number(limit) || 12));
+
+    if (cursor) {
+      const decoded = decodeCursor(cursor);
+      switch (sort) {
+        case 'price_asc':
+          qb.andWhere(
+            '(auction.currentPrice > :cursorVal OR (auction.currentPrice = :cursorVal AND auction.id > :cursorId))',
+            { cursorVal: Number(decoded.v), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'ASC');
+          break;
+        case 'price_desc':
+          qb.andWhere(
+            '(auction.currentPrice < :cursorVal OR (auction.currentPrice = :cursorVal AND auction.id < :cursorId))',
+            { cursorVal: Number(decoded.v), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'DESC');
+          break;
+        case 'most_bids':
+          qb.andWhere(
+            '(auction.bidsCount < :cursorVal OR (auction.bidsCount = :cursorVal AND auction.id < :cursorId))',
+            { cursorVal: Number(decoded.v), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'DESC');
+          break;
+        case 'most_viewed':
+          qb.andWhere(
+            '(auction.viewCount < :cursorVal OR (auction.viewCount = :cursorVal AND auction.id < :cursorId))',
+            { cursorVal: Number(decoded.v), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'DESC');
+          break;
+        case 'ending_soon':
+          qb.andWhere(
+            '(auction.endTime > :cursorVal OR (auction.endTime = :cursorVal AND auction.id > :cursorId))',
+            { cursorVal: new Date(String(decoded.v)), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'ASC');
+          break;
+        case 'newest':
+        default:
+          qb.andWhere(
+            '(auction.createdAt < :cursorVal OR (auction.createdAt = :cursorVal AND auction.id < :cursorId))',
+            { cursorVal: new Date(String(decoded.v)), cursorId: decoded.id },
+          ).addOrderBy('auction.id', 'DESC');
+          break;
+      }
+
+      const rows = await qb.take(limitNumber + 1).getMany();
+      const hasMore = rows.length > limitNumber;
+      const pageItems = hasMore ? rows.slice(0, limitNumber) : rows;
+      const last = pageItems[pageItems.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodeCursor({
+              v:
+                sort === 'price_asc' || sort === 'price_desc'
+                  ? Number(last.currentPrice)
+                  : sort === 'most_bids'
+                    ? Number(last.bidsCount)
+                    : sort === 'most_viewed'
+                      ? Number(last.viewCount)
+                      : sort === 'ending_soon'
+                        ? new Date(last.endTime).toISOString()
+                        : new Date(last.createdAt).toISOString(),
+              id: last.id,
+            })
+          : null;
+
+      return {
+        data: pageItems.map((item) => this.sanitizeAuction(item)),
+        limit: limitNumber,
+        nextCursor,
+        hasMore,
+      };
+    }
+
+    const pageNumber = Math.max(1, Number(page) || 1);
     qb.skip((pageNumber - 1) * limitNumber).take(limitNumber);
 
     const [items, total] = await qb.getManyAndCount();

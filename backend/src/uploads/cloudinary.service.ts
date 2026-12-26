@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
 import { join } from 'path';
@@ -38,6 +38,46 @@ export class CloudinaryService {
   /** Whether Cloudinary is configured and ready */
   get enabled(): boolean {
     return this.isConfigured;
+  }
+
+  /**
+   * Generates a short-lived signed direct-upload payload so browsers upload
+   * straight to Cloudinary without buffering file bytes in Node memory.
+   */
+  createPresignedUpload() {
+    if (!this.isConfigured) {
+      throw new ServiceUnavailableException(
+        'Direct pre-signed uploads require Cloudinary configuration.',
+      );
+    }
+
+    const cloudName = this.configService.get<string>('CLOUDINARY_CLOUD_NAME')!;
+    const apiKey = this.configService.get<string>('CLOUDINARY_API_KEY')!;
+    const apiSecret = this.configService.get<string>('CLOUDINARY_API_SECRET')!;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const folder = 'auction-house';
+    const publicId = randomUUID();
+    const transformation = 'q_auto,f_auto';
+
+    const paramsToSign = {
+      folder,
+      public_id: publicId,
+      timestamp,
+      transformation,
+    };
+    const signature = cloudinary.utils.api_sign_request(paramsToSign, apiSecret);
+
+    return {
+      uploadUrl: `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+      cloudName,
+      apiKey,
+      folder,
+      publicId,
+      timestamp,
+      transformation,
+      signature,
+      expiresAt: new Date((timestamp + 3600) * 1000).toISOString(),
+    };
   }
 
   /**

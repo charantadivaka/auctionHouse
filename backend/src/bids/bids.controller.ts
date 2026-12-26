@@ -23,7 +23,12 @@ export class BidsController {
     @Param('auctionId', ParseUUIDPipe) auctionId: string,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.bidsService.findByAuction(auctionId, query.page ?? 1, query.limit ?? 20);
+    return this.bidsService.findByAuction(
+      auctionId,
+      query.page ?? 1,
+      query.limit ?? 20,
+      query.cursor,
+    );
   }
 
   @ApiBearerAuth('JWT')

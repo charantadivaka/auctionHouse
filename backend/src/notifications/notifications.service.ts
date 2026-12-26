@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Notification, NotificationType } from './notification.entity';
+import { decodeCursor, encodeCursor } from '../common/utils/cursor.util';
 
 @Injectable()
 export class NotificationsService {
@@ -36,15 +37,53 @@ export class NotificationsService {
     unreadOnly: boolean = false,
     page: number = 1,
     limit: number = 50,
+    cursor?: string,
   ): Promise<{
     data: Notification[];
-    total: number;
-    page: number;
+    total?: number;
+    page?: number;
     limit: number;
-    totalPages: number;
+    totalPages?: number;
+    nextCursor?: string | null;
+    hasMore?: boolean;
   }> {
-    const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+
+    if (cursor) {
+      const decoded = decodeCursor(cursor);
+      const cursorCreatedAt = new Date(String(decoded.v));
+      const qb = this.notificationsRepository
+        .createQueryBuilder('notification')
+        .where('notification.userId = :userId', { userId })
+        .andWhere(
+          '(notification.createdAt < :cursorCreatedAt OR (notification.createdAt = :cursorCreatedAt AND notification.id < :cursorId))',
+          { cursorCreatedAt, cursorId: decoded.id },
+        )
+        .orderBy('notification.createdAt', 'DESC')
+        .addOrderBy('notification.id', 'DESC')
+        .take(safeLimit + 1);
+
+      if (unreadOnly) {
+        qb.andWhere('notification.isRead = false');
+      }
+
+      const rows = await qb.getMany();
+      const hasMore = rows.length > safeLimit;
+      const data = hasMore ? rows.slice(0, safeLimit) : rows;
+      const last = data[data.length - 1];
+
+      return {
+        data,
+        limit: safeLimit,
+        nextCursor:
+          hasMore && last
+            ? encodeCursor({ v: new Date(last.createdAt).toISOString(), id: last.id })
+            : null,
+        hasMore,
+      };
+    }
+
+    const safePage = Math.max(1, Number(page) || 1);
     const where: any = { user: { id: userId } };
     if (unreadOnly) {
       where.isRead = false;

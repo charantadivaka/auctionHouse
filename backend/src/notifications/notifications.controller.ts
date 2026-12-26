@@ -28,6 +28,7 @@ export class NotificationsController {
       query.unreadOnly === 'true',
       query.page ?? 1,
       query.limit ?? 50,
+      query.cursor,
     );
   }
 

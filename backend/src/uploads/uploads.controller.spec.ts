@@ -7,6 +7,7 @@ jest.mock('@nestjs/swagger', () => {
     ApiConsumes: noop,
     ApiBody: noop,
     ApiResponse: noop,
+    ApiProperty: noop,
   };
 });
 
@@ -28,13 +29,18 @@ jest.mock('fs/promises', () => ({
 
 describe('UploadsController', () => {
   let controller: UploadsController;
-  let cloudinaryService: { enabled: boolean; uploadImage: jest.Mock };
+  let cloudinaryService: {
+    enabled: boolean;
+    uploadImage: jest.Mock;
+    createPresignedUpload: jest.Mock;
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     cloudinaryService = {
       enabled: false,
       uploadImage: jest.fn(),
+      createPresignedUpload: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -98,5 +104,21 @@ describe('UploadsController', () => {
     expect(fs.writeFile).toHaveBeenCalled();
     expect(res.filename).toMatch(/\.jpg$/);
     expect(res.url).toMatch(/^http:\/\/localhost:3001\/uploads\/.+\.jpg$/);
+  });
+
+  it('delegates createPresignedUpload() to CloudinaryService', () => {
+    const presigned = {
+      uploadUrl: 'https://api.cloudinary.com/v1_1/demo/image/upload',
+      signature: 'sig-123',
+      publicId: 'test-uuid-1234',
+    };
+    cloudinaryService.createPresignedUpload.mockReturnValueOnce(presigned);
+
+    const res = controller.createPresignedUpload({
+      contentType: 'image/webp',
+      fileSizeBytes: 102400,
+    });
+    expect(cloudinaryService.createPresignedUpload).toHaveBeenCalledTimes(1);
+    expect(res).toEqual(presigned);
   });
 });
