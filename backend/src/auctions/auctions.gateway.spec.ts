@@ -12,7 +12,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
   let jwtService: { verify: jest.Mock };
   let usersRepo: { findOne: jest.Mock };
   let auctionsRepo: { existsBy: jest.Mock };
-  let redis: { incr: jest.Mock; expire: jest.Mock; get: jest.Mock };
+  let redis: { eval: jest.Mock; get: jest.Mock };
 
   const auctionsService = {
     placeBid: jest
@@ -26,8 +26,7 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     usersRepo = { findOne: jest.fn() };
     auctionsRepo = { existsBy: jest.fn().mockResolvedValue(true) };
     redis = {
-      incr: jest.fn().mockResolvedValue(1),
-      expire: jest.fn().mockResolvedValue(1),
+      eval: jest.fn().mockResolvedValue(1),
       get: jest.fn().mockResolvedValue(null),
     };
     const module: TestingModule = await Test.createTestingModule({
@@ -95,12 +94,12 @@ describe('AuctionsGateway (P1 validation & rate limiting)', () => {
     const validUuid = '11111111-1111-4111-8111-111111111111';
 
     let counter = 0;
-    redis.incr.mockImplementation(async () => ++counter);
+    redis.eval.mockImplementation(async () => ++counter);
 
     for (let i = 0; i < 10; i++) {
       await gateway.handlePlaceBid(client, { auctionId: validUuid, amount: 100 + i });
     }
-    expect(redis.expire).toHaveBeenCalledWith('ws_rate:bid:u-rate', 10);
+    expect(redis.eval).toHaveBeenCalledWith(expect.any(String), 1, 'ws_rate:bid:u-rate', '10');
     expect(auctionsService.placeBid).toHaveBeenCalledTimes(10);
 
     await gateway.handlePlaceBid(client, { auctionId: validUuid, amount: 200 });

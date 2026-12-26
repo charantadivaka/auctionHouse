@@ -5,6 +5,16 @@ export interface LocalRateEntry {
   resetAt: number;
 }
 
+export const WS_RATE_LIMIT_LUA = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+elseif redis.call('TTL', KEYS[1]) == -1 then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return count
+`.trim();
+
 export async function checkWsRateLimit(
   redis: Redis | undefined,
   fallbackMap: Map<string, LocalRateEntry>,
@@ -14,11 +24,8 @@ export async function checkWsRateLimit(
 ): Promise<boolean> {
   if (redis) {
     try {
-      const count = await redis.incr(key);
-      if (count === 1) {
-        await redis.expire(key, windowSeconds);
-      }
-      return count <= maxCount;
+      const rawCount = await redis.eval(WS_RATE_LIMIT_LUA, 1, key, String(windowSeconds));
+      return Number(rawCount) <= maxCount;
     } catch {
       // Fallback cleanly to per-process map if Redis is temporarily unavailable
     }

@@ -7,7 +7,12 @@ import {
   isWsUserActive,
   verifyWsAccessToken,
 } from './ws-auth.util';
-import { checkWsRateLimit, cleanupWsRateLimit, LocalRateEntry } from './ws-rate-limit.util';
+import {
+  checkWsRateLimit,
+  cleanupWsRateLimit,
+  LocalRateEntry,
+  WS_RATE_LIMIT_LUA,
+} from './ws-rate-limit.util';
 
 describe('ws-auth.util & ws-rate-limit.util', () => {
   it('extractWsToken prefers handshake auth.token over Authorization header and strips Bearer', () => {
@@ -64,10 +69,25 @@ describe('ws-auth.util & ws-rate-limit.util', () => {
     expect(await isWsUserActive('u1', usersRepo, redisClear)).toBe(true);
   });
 
+  it('checkWsRateLimit executes the atomic Lua script with key and window TTL', async () => {
+    const map = new Map<string, LocalRateEntry>();
+    const redis = {
+      eval: jest.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(2).mockResolvedValueOnce(3),
+    } as any;
+
+    expect(await checkWsRateLimit(redis, map, 'ws_rate:bid:u1', 2, 10)).toBe(true);
+    expect(await checkWsRateLimit(redis, map, 'ws_rate:bid:u1', 2, 10)).toBe(true);
+    expect(await checkWsRateLimit(redis, map, 'ws_rate:bid:u1', 2, 10)).toBe(false);
+    expect(redis.eval).toHaveBeenCalledTimes(3);
+    expect(redis.eval).toHaveBeenNthCalledWith(1, WS_RATE_LIMIT_LUA, 1, 'ws_rate:bid:u1', '10');
+    expect(WS_RATE_LIMIT_LUA).toContain("redis.call('INCR', KEYS[1])");
+    expect(WS_RATE_LIMIT_LUA).toContain("redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))");
+  });
+
   it('checkWsRateLimit falls back to in-memory map if Redis fails or is absent', async () => {
     const map = new Map<string, LocalRateEntry>();
     const brokenRedis = {
-      incr: jest.fn().mockRejectedValue(new Error('Redis down')),
+      eval: jest.fn().mockRejectedValue(new Error('Redis down')),
     } as any;
 
     expect(await checkWsRateLimit(brokenRedis, map, 'k1', 2, 10)).toBe(true);
