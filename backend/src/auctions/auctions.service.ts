@@ -783,6 +783,18 @@ export class AuctionsService {
 
           highestBid.isWinningBid = true;
           await queryRunner.manager.save(Bid, highestBid);
+
+          // Update seller & winner counters atomically inside the same transaction,
+          // sorted by user ID to prevent lock-order deadlocks on reciprocal closes.
+          const statUpdates: Array<{ userId: string; field: 'totalSales' | 'totalPurchases' }> = [
+            ...(auction.creator?.id
+              ? [{ userId: auction.creator.id, field: 'totalSales' as const }]
+              : []),
+            { userId: winnerId, field: 'totalPurchases' as const },
+          ].sort((a, b) => a.userId.localeCompare(b.userId));
+          for (const update of statUpdates) {
+            await queryRunner.manager.increment(User, { id: update.userId }, update.field, 1);
+          }
         }
       } else {
         auction.status = AuctionStatus.CANCELLED;
@@ -797,17 +809,8 @@ export class AuctionsService {
       await queryRunner.release();
     }
 
-    // Notifications & User Sales/Purchases Stats
+    // Notifications (non-critical, sent after commit)
     if (savedAuction.status === AuctionStatus.SOLD && winnerId) {
-      await this.dataSource
-        .getRepository(User)
-        .increment({ id: savedAuction.creator.id }, 'totalSales', 1)
-        .catch(() => null);
-      await this.dataSource
-        .getRepository(User)
-        .increment({ id: winnerId }, 'totalPurchases', 1)
-        .catch(() => null);
-
       try {
         const notifWinner = await this.notificationsService.create(
           winnerId,

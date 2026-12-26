@@ -24,6 +24,11 @@ describe('API Pipeline & Guards (E2E)', () => {
     findOne: jest.fn().mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111' }),
     create: jest.fn(),
     remove: jest.fn().mockResolvedValue(undefined),
+    markAsPaid: jest.fn().mockResolvedValue({
+      id: '11111111-1111-4111-8111-111111111111',
+      status: 'sold',
+      paymentStatus: 'paid',
+    }),
   };
   const auctionsGatewayServerMock = { to: jest.fn().mockReturnThis(), emit: jest.fn() };
 
@@ -103,6 +108,23 @@ describe('API Pipeline & Guards (E2E)', () => {
     expect(auctionsGatewayServerMock.emit).toHaveBeenCalledWith('auctionEnded', {
       id: auctionId,
       status: 'cancelled',
+    });
+  });
+
+  it('POST /auctions/:id/pay emits paymentUpdated to room after marking as paid', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    const res = await request(app.getHttpServer())
+      .post(`/auctions/${auctionId}/pay`)
+      .set('Authorization', 'Bearer mock')
+      .expect(200);
+
+    expect(auctionsServiceMock.markAsPaid).toHaveBeenCalledWith(auctionId, 'user-1');
+    expect(res.body.paymentStatus).toBe('paid');
+    expect(auctionsGatewayServerMock.to).toHaveBeenCalledWith(`auction-${auctionId}`);
+    expect(auctionsGatewayServerMock.emit).toHaveBeenCalledWith('paymentUpdated', {
+      id: auctionId,
+      status: 'sold',
+      paymentStatus: 'paid',
     });
   });
 });

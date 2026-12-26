@@ -188,6 +188,10 @@ export class AuctionsController {
   @HttpCode(HttpStatus.OK)
   @Post(':id/pay')
   async markAsPaid(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
-    return this.auctionsService.markAsPaid(id, user.id);
+    const updatedAuction = await this.auctionsService.markAsPaid(id, user.id);
+    if (this.auctionsGateway?.server) {
+      this.auctionsGateway.server.to(`auction-${id}`).emit('paymentUpdated', updatedAuction);
+    }
+    return updatedAuction;
   }
 }

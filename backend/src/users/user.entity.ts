@@ -6,6 +6,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   Index,
+  Check,
 } from 'typeorm';
 import { Auction } from '../auctions/auction.entity';
 import { Bid } from '../bids/bid.entity';
@@ -19,6 +20,11 @@ export enum UserRole {
 }
 
 @Entity('users')
+@Check('CHK_users_total_sales_non_negative', '"totalSales" >= 0')
+@Check('CHK_users_total_purchases_non_negative', '"totalPurchases" >= 0')
+@Check('CHK_users_followers_count_non_negative', '"followersCount" >= 0')
+@Check('CHK_users_following_count_non_negative', '"followingCount" >= 0')
+@Check('CHK_users_total_ratings_count_non_negative', '"totalRatingsCount" >= 0')
 @Index('idx_user_created_at', ['createdAt'])
 export class User {
   @PrimaryGeneratedColumn('uuid')

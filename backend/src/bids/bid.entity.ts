@@ -5,11 +5,13 @@ import {
   ManyToOne,
   CreateDateColumn,
   Index,
+  Check,
 } from 'typeorm';
 import { User } from '../users/user.entity';
 import { Auction } from '../auctions/auction.entity';
 
 @Entity('bids')
+@Check('CHK_bids_amount_positive', '"amount" > 0')
 @Index(['auction', 'amount'])
 @Index(['auction', 'createdAt'])
 @Index(['bidder', 'createdAt'])

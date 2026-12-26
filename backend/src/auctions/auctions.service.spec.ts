@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
+import { User } from '../users/user.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { CloudinaryService } from '../uploads/cloudinary.service';
@@ -637,6 +638,7 @@ describe('AuctionsService', () => {
         manager: {
           findOne: jest.fn().mockResolvedValueOnce(auction).mockResolvedValueOnce(winningBid),
           save: jest.fn((_e, x) => Promise.resolve(x)),
+          increment: jest.fn().mockResolvedValue(undefined),
           create: jest.fn(),
         },
       };
@@ -647,6 +649,58 @@ describe('AuctionsService', () => {
       expect(res?.paymentStatus).toBe(PaymentStatus.PENDING);
       expect(res?.winnerId).toBe('winner-1');
       expect(winningBid.isWinningBid).toBe(true);
+      expect(qr.manager.increment).toHaveBeenCalledWith(User, { id: 'seller-1' }, 'totalSales', 1);
+      expect(qr.manager.increment).toHaveBeenCalledWith(
+        User,
+        { id: 'winner-1' },
+        'totalPurchases',
+        1,
+      );
+      expect(qr.manager.increment.mock.calls.map((c) => c[1].id)).toEqual(['seller-1', 'winner-1']);
+      expect(qr.commitTransaction).toHaveBeenCalled();
+    });
+
+    it('should roll back endAuction() if updating seller/winner counters fails', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        paymentStatus: PaymentStatus.NONE,
+        creator: { id: 'user-z', name: 'Seller' } as any,
+      });
+      const winningBid = {
+        id: 'bid-win-2',
+        amount: '200.00',
+        isWinningBid: false,
+        bidder: { id: 'user-a' },
+      };
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest.fn().mockResolvedValueOnce(auction).mockResolvedValueOnce(winningBid),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          increment: jest.fn().mockRejectedValueOnce(new Error('DB write failure')),
+          create: jest.fn(),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+
+      await expect(service.endAuction('auction-1', { force: true })).rejects.toThrow(
+        'DB write failure',
+      );
+      // Sorted lock order: 'user-a' before 'user-z'
+      expect(qr.manager.increment).toHaveBeenCalledWith(
+        User,
+        { id: 'user-a' },
+        'totalPurchases',
+        1,
+      );
+      expect(qr.rollbackTransaction).toHaveBeenCalled();
+      expect(qr.commitTransaction).not.toHaveBeenCalled();
+      expect(qr.release).toHaveBeenCalled();
     });
   });
 

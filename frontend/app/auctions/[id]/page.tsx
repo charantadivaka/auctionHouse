@@ -396,6 +396,9 @@ export default function AuctionDetails() {
     const onActivated = (a: any) => {
       setAuction((prev: any) => mergeLiveAuction(prev, a));
     };
+    const onPaymentUpdated = (a: any) => {
+      setAuction((prev: any) => mergeLiveAuction(prev, a));
+    };
     const onError = (d: { message: string }) => {
       clearPendingBid(d?.message || 'Failed to place bid');
     };
@@ -414,6 +417,7 @@ export default function AuctionDetails() {
     socket.on('bidPlaced', onBid);
     socket.on('auctionEnded', onEnded);
     socket.on('auctionActivated', onActivated);
+    socket.on('paymentUpdated', onPaymentUpdated);
     socket.on('bidError', onError);
     socket.on('authError', onAuthError);
     socket.on('disconnect', onDisconnect);
@@ -424,6 +428,7 @@ export default function AuctionDetails() {
       socket.off('bidPlaced', onBid);
       socket.off('auctionEnded', onEnded);
       socket.off('auctionActivated', onActivated);
+      socket.off('paymentUpdated', onPaymentUpdated);
       socket.off('bidError', onError);
       socket.off('authError', onAuthError);
       socket.off('disconnect', onDisconnect);
@@ -1030,6 +1035,32 @@ export default function AuctionDetails() {
                         {submittingRating ? 'Submitting...' : 'Submit Review'}
                       </button>
                     </form>
+                  )}
+                </div>
+              )}
+
+              {auction.status === 'sold' && isSeller && (
+                <div className="mb-5">
+                  {auction.paymentStatus === 'paid' ? (
+                    <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-center">
+                      <div className="flex items-center justify-center gap-2 mb-1">
+                        <CheckCircle2 className="w-5 h-5 text-green-600" />
+                        <p className="text-lg font-bold text-green-700">Payment Received</p>
+                      </div>
+                      <p className="text-sm text-green-600">
+                        The winning bidder has confirmed payment.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-center">
+                      <div className="flex items-center justify-center gap-2 mb-1">
+                        <Clock className="w-5 h-5 text-amber-600" />
+                        <p className="font-bold text-amber-800">Awaiting Buyer Payment</p>
+                      </div>
+                      <p className="text-sm text-amber-700">
+                        This status will update automatically once the winner confirms payment.
+                      </p>
+                    </div>
                   )}
                 </div>
               )}
