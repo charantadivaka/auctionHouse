@@ -30,6 +30,7 @@ import { CreateAuctionDto } from './dto/create-auction.dto';
 import { UpdateAuctionDto } from './dto/update-auction.dto';
 import { QueryAuctionDto } from './dto/query-auction.dto';
 import { PlaceBidDto } from './dto/place-bid.dto';
+import { PlaceProxyBidDto } from './dto/place-proxy-bid.dto';
 import { Auction, AuctionStatus } from './auction.entity';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -137,6 +138,40 @@ export class AuctionsController {
       this.auctionsGateway.server.to(`auction-${id}`).emit('bidPlaced', updatedAuction);
     }
     return updatedAuction;
+  }
+
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Get the authenticated user’s own proxy max bid for an auction',
+    description: 'Never exposes other bidders’ secret max bid amounts.',
+  })
+  @ApiParam({ name: 'id', description: 'Auction UUID' })
+  @UseGuards(JwtAuthGuard)
+  @Get(':id/proxy-bid/mine')
+  async getMyProxyBid(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: User) {
+    return this.auctionsService.getMyProxyBid(id, user.id);
+  }
+
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Place or raise a secret proxy/auto-bid on an active auction',
+    description:
+      'Automatically bids by minimum increment against competing bids without revealing maxAmount.',
+  })
+  @ApiParam({ name: 'id', description: 'Auction UUID' })
+  @ApiResponse({ status: 201, description: 'Proxy bid saved and resolved.' })
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/proxy-bid')
+  async placeProxyBid(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PlaceProxyBidDto,
+    @CurrentUser() user: User,
+  ) {
+    const result = await this.auctionsService.placeProxyBid(id, user.id, dto.maxAmount);
+    if (result.bidPlaced && this.auctionsGateway?.server) {
+      this.auctionsGateway.server.to(`auction-${id}`).emit('bidPlaced', result.auction);
+    }
+    return result;
   }
 
   @ApiBearerAuth('JWT')

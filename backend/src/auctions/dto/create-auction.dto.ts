@@ -10,6 +10,7 @@ import {
   IsArray,
   ArrayMaxSize,
   IsEnum,
+  IsInt,
   IsUUID,
   IsUrl,
   Matches,
@@ -119,6 +120,18 @@ export class CreateAuctionDto {
   @IsEnum(AuctionType)
   @IsOptional()
   auctionType?: AuctionType;
+
+  @ApiPropertyOptional({
+    example: 10,
+    minimum: 0,
+    maximum: 100,
+    description: 'Maximum number of 30s anti-snipe extensions allowed (0 disables extensions)',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  maxAntiSnipeExtensions?: number;
 
   @ApiPropertyOptional({ example: 'https://youtube.com/watch?v=example' })
   @IsOptional()

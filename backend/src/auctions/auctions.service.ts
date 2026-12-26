@@ -15,6 +15,8 @@ import type { Redis } from 'ioredis';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { Bid } from '../bids/bid.entity';
 import { IdempotencyKey } from '../bids/idempotency-key.entity';
+import { ProxyBid } from '../bids/proxy-bid.entity';
+import { resolveProxyBid } from '../bids/proxy-bid.util';
 import { User } from '../users/user.entity';
 import { Category } from '../categories/category.entity';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -33,6 +35,8 @@ import { escapeLikePattern } from '../common/utils/sql.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
 
 const MAX_AUCTION_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
+const ANTI_SNIPE_WINDOW_MS = 30_000;
+const DEFAULT_MAX_ANTI_SNIPE_EXTENSIONS = 10;
 const PLACE_BID_IDEMPOTENCY_SCOPE = 'place_bid';
 const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 const IDEMPOTENCY_KEY_REGEX = /^[A-Za-z0-9._:/-]+$/;
@@ -81,6 +85,29 @@ export class AuctionsService {
     return createHash('sha256')
       .update(`${PLACE_BID_IDEMPOTENCY_SCOPE}:${auctionId}:${amountCents}`)
       .digest('hex');
+  }
+
+  private applyAntiSnipeExtension(
+    auction: Auction,
+    now: Date,
+  ): { prevEndTimeMs: number | null; extendedEndTimeMs: number | null } {
+    if (auction.auctionType !== AuctionType.TIMED) {
+      return { prevEndTimeMs: null, extendedEndTimeMs: null };
+    }
+    const timeLeft = auction.endTime.getTime() - now.getTime();
+    const extCount = Number(auction.antiSnipeExtensionCount) || 0;
+    const maxExt =
+      auction.maxAntiSnipeExtensions !== undefined && auction.maxAntiSnipeExtensions !== null
+        ? Number(auction.maxAntiSnipeExtensions)
+        : DEFAULT_MAX_ANTI_SNIPE_EXTENSIONS;
+    if (timeLeft > 0 && timeLeft < ANTI_SNIPE_WINDOW_MS && extCount < maxExt) {
+      const prevEndTimeMs = auction.endTime.getTime();
+      const newEndTime = new Date(now.getTime() + ANTI_SNIPE_WINDOW_MS);
+      auction.endTime = newEndTime;
+      auction.antiSnipeExtensionCount = extCount + 1;
+      return { prevEndTimeMs, extendedEndTimeMs: newEndTime.getTime() };
+    }
+    return { prevEndTimeMs: null, extendedEndTimeMs: null };
   }
 
   async create(createAuctionDto: CreateAuctionDto, creatorId: string): Promise<Auction> {
@@ -738,16 +765,59 @@ export class AuctionsService {
       auction.currentPrice = amount;
       auction.bidsCount = (Number(auction.bidsCount) || 0) + 1;
 
-      const now = new Date();
-      if (auction.auctionType === AuctionType.TIMED) {
-        const timeLeft = auction.endTime.getTime() - now.getTime();
-        if (timeLeft > 0 && timeLeft < 30_000) {
-          prevEndTimeMs = auction.endTime.getTime();
-          const newEndTime = new Date(now.getTime() + 30_000);
-          auction.endTime = newEndTime;
-          extendedEndTimeMs = newEndTime.getTime();
+      // If a different leader holds an active proxy bid, resolve automatic counter-bid atomically
+      let finalBidAmount = amount;
+      if (highestBid && highestBid.bidder?.id && highestBid.bidder.id !== bidderId) {
+        const leaderProxy = await queryRunner.manager.findOne(ProxyBid, {
+          where: {
+            auctionId,
+            bidderId: highestBid.bidder.id,
+            isActive: true,
+          },
+        });
+        if (leaderProxy) {
+          const leaderMaxCents = this.toCents(leaderProxy.maxAmount);
+          if (leaderMaxCents >= amountCents) {
+            const counterCents =
+              amountCents === leaderMaxCents
+                ? leaderMaxCents
+                : Math.min(leaderMaxCents, amountCents + incrementCents);
+            const counterAmount = counterCents / 100;
+            const autoBid = queryRunner.manager.create(Bid, {
+              amount: counterAmount,
+              bidder: { id: highestBid.bidder.id },
+              auction: { id: auctionId },
+            });
+            const savedAutoBid = await queryRunner.manager.save(Bid, autoBid);
+            auction.currentPrice = counterAmount;
+            auction.bidsCount = (Number(auction.bidsCount) || 0) + 1;
+            auction.isReserveMet = hasReserve
+              ? counterCents >= this.toCents(auction.reservePrice!)
+              : true;
+            finalBidAmount = counterAmount;
+            outbidUserId = bidderId;
+            savedBidSummary = {
+              id: savedAutoBid?.id,
+              amount: savedAutoBid?.amount ?? counterAmount,
+              createdAt: savedAutoBid?.createdAt ?? new Date(),
+              isWinningBid: false,
+              bidder: {
+                id: highestBid.bidder.id,
+                name: highestBid.bidder.name,
+                avatarUrl: highestBid.bidder.avatarUrl ?? null,
+              },
+            };
+          } else {
+            leaderProxy.isActive = false;
+            await queryRunner.manager.save(ProxyBid, leaderProxy);
+          }
         }
       }
+
+      const now = new Date();
+      const extension = this.applyAntiSnipeExtension(auction, now);
+      prevEndTimeMs = extension.prevEndTimeMs;
+      extendedEndTimeMs = extension.extendedEndTimeMs;
 
       const savedAuction = await queryRunner.manager.save(Auction, auction);
 
@@ -778,7 +848,7 @@ export class AuctionsService {
           auctionTitle,
           sellerId,
           outbidUserId,
-          amount,
+          amount: finalBidAmount,
           prevEndTimeMs,
           extendedEndTimeMs,
         },
@@ -832,6 +902,265 @@ export class AuctionsService {
       .getRepository(IdempotencyKey)
       .delete({ expiresAt: LessThanOrEqual(new Date()) });
     return result.affected ?? 0;
+  }
+
+  async getMyProxyBid(auctionId: string, bidderId: string) {
+    const proxy = await this.dataSource.getRepository(ProxyBid).findOne({
+      where: { auctionId, bidderId },
+    });
+    if (!proxy) return null;
+
+    const highestBid = await this.dataSource.getRepository(Bid).findOne({
+      where: { auction: { id: auctionId } },
+      order: { amount: 'DESC', createdAt: 'DESC' },
+      relations: ['bidder'],
+    });
+
+    return {
+      auctionId: proxy.auctionId,
+      maxAmount: Number(proxy.maxAmount),
+      isActive: proxy.isActive,
+      isLeading: highestBid?.bidder?.id === bidderId,
+      updatedAt: proxy.updatedAt,
+    };
+  }
+
+  async placeProxyBid(
+    auctionId: string,
+    bidderId: string,
+    maxAmount: number,
+  ): Promise<{ auction: Auction; bidPlaced: boolean; myProxyBid: any }> {
+    if (
+      typeof maxAmount !== 'number' ||
+      isNaN(maxAmount) ||
+      !isFinite(maxAmount) ||
+      maxAmount <= 0 ||
+      maxAmount > 99_999_999.99
+    ) {
+      throw new BadRequestException('Max bid amount must be between $0.01 and $99,999,999.99');
+    }
+    const normalizedMax = Math.round(maxAmount * 100) / 100;
+    if (Math.abs(normalizedMax - maxAmount) > 1e-9) {
+      throw new BadRequestException('Max bid amount can have at most 2 decimal places');
+    }
+    const maxAmountCents = this.toCents(normalizedMax);
+
+    const queryRunner = this.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    await queryRunner.startTransaction();
+
+    let bidPlaced = false;
+    let savedBidSummary: any = null;
+    let myProxyRecord: ProxyBid | null = null;
+    let isLeading = false;
+
+    try {
+      const bidder = await queryRunner.manager.findOne(User, {
+        where: { id: bidderId },
+        select: ['id', 'name', 'avatarUrl', 'isActive'],
+      });
+      if (!bidder || !bidder.isActive) {
+        throw new ForbiddenException('Your account is inactive or suspended');
+      }
+
+      const auction = await queryRunner.manager.findOne(Auction, {
+        where: { id: auctionId },
+        lock: { mode: 'pessimistic_write', tables: ['auctions'] },
+        relations: ['creator', 'category'],
+      });
+
+      if (!auction) throw new NotFoundException('Auction not found');
+      if (auction.status !== AuctionStatus.ACTIVE) {
+        throw new BadRequestException('Auction is not active');
+      }
+      if (auction.auctionType === AuctionType.TIMED && auction.endTime <= new Date()) {
+        throw new BadRequestException('Auction has already ended');
+      }
+      if (auction.creator.id === bidderId) {
+        throw new BadRequestException('You cannot bid on your own auction');
+      }
+
+      const highestBid = await queryRunner.manager.findOne(Bid, {
+        where: { auction: { id: auctionId } },
+        order: { amount: 'DESC', createdAt: 'DESC' },
+        relations: ['bidder'],
+      });
+
+      const currentPriceCents = this.toCents(auction.currentPrice);
+      const startingPriceCents = this.toCents(auction.startingPrice);
+      const incrementCents = this.toCents(auction.minBidIncrement);
+      const reservePriceCents =
+        auction.reservePrice !== null && auction.reservePrice !== undefined
+          ? this.toCents(auction.reservePrice)
+          : null;
+      const existingLeaderId = highestBid?.bidder?.id ?? null;
+
+      const existingOwnProxy = await queryRunner.manager.findOne(ProxyBid, {
+        where: { auctionId, bidderId },
+      });
+
+      if (existingLeaderId === bidderId) {
+        if (maxAmountCents <= currentPriceCents) {
+          throw new BadRequestException(
+            `Max bid must exceed the current price of $${(currentPriceCents / 100).toFixed(2)}`,
+          );
+        }
+        if (
+          existingOwnProxy &&
+          existingOwnProxy.isActive &&
+          maxAmountCents <= this.toCents(existingOwnProxy.maxAmount)
+        ) {
+          throw new BadRequestException(
+            `New max bid must exceed your existing max bid of $${Number(existingOwnProxy.maxAmount).toFixed(2)}`,
+          );
+        }
+      } else {
+        const minBidCents = !highestBid ? startingPriceCents : currentPriceCents + incrementCents;
+        if (maxAmountCents < minBidCents) {
+          throw new BadRequestException(
+            `Max bid must be at least $${(minBidCents / 100).toFixed(2)}`,
+          );
+        }
+      }
+
+      // Upsert challenger's secret proxy bid (timestamp updates when max changes)
+      if (existingOwnProxy) {
+        existingOwnProxy.maxAmount = normalizedMax;
+        existingOwnProxy.isActive = true;
+        existingOwnProxy.updatedAt = new Date();
+        myProxyRecord = await queryRunner.manager.save(ProxyBid, existingOwnProxy);
+      } else {
+        myProxyRecord = await queryRunner.manager.save(
+          ProxyBid,
+          queryRunner.manager.create(ProxyBid, {
+            id: randomUUID(),
+            auctionId,
+            bidderId,
+            maxAmount: normalizedMax,
+            isActive: true,
+          }),
+        );
+      }
+
+      const competingProxy =
+        existingLeaderId && existingLeaderId !== bidderId
+          ? await queryRunner.manager.findOne(ProxyBid, {
+              where: { auctionId, bidderId: existingLeaderId, isActive: true },
+            })
+          : null;
+
+      const resolution = resolveProxyBid({
+        startingPriceCents,
+        currentPriceCents,
+        incrementCents,
+        reservePriceCents,
+        hasExistingBids: Boolean(highestBid),
+        existingLeaderId,
+        existingLeaderMaxCents: competingProxy ? this.toCents(competingProxy.maxAmount) : null,
+        challengerId: bidderId,
+        challengerMaxCents: maxAmountCents,
+      });
+
+      if (resolution.deactivateCompetingProxy && competingProxy) {
+        competingProxy.isActive = false;
+        await queryRunner.manager.save(ProxyBid, competingProxy);
+      }
+
+      const bidderSummaryById = new Map<
+        string,
+        { id: string; name: string; avatarUrl: string | null }
+      >([[bidder.id, { id: bidder.id, name: bidder.name, avatarUrl: bidder.avatarUrl ?? null }]]);
+      if (highestBid?.bidder) {
+        bidderSummaryById.set(highestBid.bidder.id, {
+          id: highestBid.bidder.id,
+          name: highestBid.bidder.name,
+          avatarUrl: highestBid.bidder.avatarUrl ?? null,
+        });
+      }
+
+      let lastSavedBid: Bid | null = null;
+      for (const step of resolution.steps) {
+        const stepAmount = step.amountCents / 100;
+        const created = queryRunner.manager.create(Bid, {
+          amount: stepAmount,
+          bidder: { id: step.bidderId },
+          auction: { id: auctionId },
+        });
+        lastSavedBid = await queryRunner.manager.save(Bid, created);
+      }
+
+      if (resolution.steps.length > 0 && lastSavedBid) {
+        bidPlaced = true;
+        const finalPrice = resolution.finalPriceCents / 100;
+        auction.currentPrice = finalPrice;
+        auction.bidsCount = (Number(auction.bidsCount) || 0) + resolution.steps.length;
+        auction.isReserveMet =
+          reservePriceCents !== null ? resolution.finalPriceCents >= reservePriceCents : true;
+
+        const now = new Date();
+        const extension = this.applyAntiSnipeExtension(auction, now);
+
+        const lastStep = resolution.steps[resolution.steps.length - 1];
+        savedBidSummary = {
+          id: lastSavedBid.id,
+          amount: lastSavedBid.amount ?? finalPrice,
+          createdAt: lastSavedBid.createdAt ?? now,
+          isWinningBid: false,
+          bidder: bidderSummaryById.get(lastStep.bidderId) ?? {
+            id: lastStep.bidderId,
+            name: 'Bidder',
+            avatarUrl: null,
+          },
+        };
+
+        await queryRunner.manager.save(Auction, auction);
+
+        await enqueueOutboxEvent(queryRunner.manager, {
+          aggregateType: OUTBOX_AGGREGATE_AUCTION,
+          aggregateId: auctionId,
+          eventType: OutboxEventType.BID_PLACED,
+          payload: {
+            auctionId,
+            auctionTitle: auction.title,
+            sellerId: auction.creator.id,
+            outbidUserId: resolution.outbidUserId,
+            amount: finalPrice,
+            prevEndTimeMs: extension.prevEndTimeMs,
+            extendedEndTimeMs: extension.extendedEndTimeMs,
+          },
+        });
+      }
+
+      isLeading = resolution.winnerId === bidderId;
+      await queryRunner.commitTransaction();
+    } catch (error) {
+      await queryRunner.rollbackTransaction();
+      throw error;
+    } finally {
+      await queryRunner.release();
+    }
+
+    if (bidPlaced) {
+      await this.outboxRelayService?.processPendingEvents().catch(() => null);
+    }
+
+    const sanitized = this.sanitizeAuction(await this.findOneInternal(auctionId));
+    return {
+      auction: {
+        ...sanitized,
+        ...(savedBidSummary ? { latestBid: savedBidSummary } : {}),
+      },
+      bidPlaced,
+      myProxyBid: myProxyRecord
+        ? {
+            auctionId: myProxyRecord.auctionId,
+            maxAmount: Number(myProxyRecord.maxAmount),
+            isActive: myProxyRecord.isActive,
+            isLeading,
+            updatedAt: myProxyRecord.updatedAt,
+          }
+        : null,
+    };
   }
 
   async endAuction(auctionId: string, options: { force?: boolean } = {}): Promise<Auction | null> {

@@ -51,6 +51,12 @@ export enum PaymentStatus {
 @Check('CHK_auctions_bids_count_non_negative', '"bidsCount" >= 0')
 @Check('CHK_auctions_watcher_count_non_negative', '"watcherCount" >= 0')
 @Check('CHK_auctions_view_count_non_negative', '"viewCount" >= 0')
+@Check('CHK_auctions_anti_snipe_count_non_negative', '"antiSnipeExtensionCount" >= 0')
+@Check('CHK_auctions_max_anti_snipe_non_negative', '"maxAntiSnipeExtensions" >= 0')
+@Check(
+  'CHK_auctions_anti_snipe_within_max',
+  '"antiSnipeExtensionCount" <= "maxAntiSnipeExtensions"',
+)
 @Index('IDX_auctions_status_endTime', ['status', 'endTime'])
 // BUG-23: Index createdAt for efficient ORDER BY in default listing sort
 @Index('idx_auction_created_at', ['createdAt'])
@@ -150,6 +156,12 @@ export class Auction {
 
   @Column({ default: 0 })
   bidsCount: number;
+
+  @Column({ default: 0 })
+  antiSnipeExtensionCount: number;
+
+  @Column({ default: 10 })
+  maxAntiSnipeExtensions: number;
 
   @Column({ nullable: true })
   location: string;

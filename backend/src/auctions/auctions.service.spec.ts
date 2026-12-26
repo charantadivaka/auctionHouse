@@ -11,6 +11,7 @@ import {
 import { AuctionsService } from './auctions.service';
 import { Auction, AuctionStatus, AuctionType, PaymentStatus } from './auction.entity';
 import { IdempotencyKey } from '../bids/idempotency-key.entity';
+import { ProxyBid } from '../bids/proxy-bid.entity';
 import { OutboxEvent } from '../outbox/outbox-event.entity';
 import { OutboxEventType } from '../outbox/outbox-event.types';
 import { OutboxRelayService } from '../outbox/outbox-relay.service';
@@ -1431,6 +1432,188 @@ describe('AuctionsService', () => {
       const deleted = await service.cleanupExpiredIdempotencyKeys();
       expect(deleted).toBe(7);
       expect(deleteMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('anti-snipe cap & proxy auto-bidding', () => {
+    it('extends endTime and increments antiSnipeExtensionCount when below cap', async () => {
+      const soonEnd = new Date(Date.now() + 10_000);
+      const timedAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.TIMED,
+        endTime: soonEnd,
+        antiSnipeExtensionCount: 2,
+        maxAntiSnipeExtensions: 5,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(timedAuction)
+            .mockResolvedValueOnce(null),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(timedAuction);
+
+      await service.placeBid('auction-1', 'bidder-1', 100);
+      expect(timedAuction.antiSnipeExtensionCount).toBe(3);
+      expect(timedAuction.endTime.getTime()).toBeGreaterThan(soonEnd.getTime());
+    });
+
+    it('stops extending endTime once maxAntiSnipeExtensions is reached', async () => {
+      const soonEnd = new Date(Date.now() + 10_000);
+      const cappedAuction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.TIMED,
+        endTime: soonEnd,
+        antiSnipeExtensionCount: 3,
+        maxAntiSnipeExtensions: 3,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'bidder-1', name: 'Bidder', isActive: true })
+            .mockResolvedValueOnce(cappedAuction)
+            .mockResolvedValueOnce(null),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(cappedAuction);
+
+      await service.placeBid('auction-1', 'bidder-1', 100);
+      expect(cappedAuction.antiSnipeExtensionCount).toBe(3);
+      expect(cappedAuction.endTime.getTime()).toBe(soonEnd.getTime());
+    });
+
+    it('auto-counters a manual bid when the current leader has a higher active proxy bid', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        startingPrice: 100,
+        currentPrice: 100,
+        minBidIncrement: 10,
+        bidsCount: 1,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'challenger', name: 'Bob', isActive: true })
+            .mockResolvedValueOnce(auction)
+            .mockResolvedValueOnce({
+              id: 'bid-1',
+              amount: 100,
+              bidder: { id: 'leader', name: 'Alice', avatarUrl: null },
+            })
+            .mockResolvedValueOnce({
+              id: 'proxy-1',
+              auctionId: 'auction-1',
+              bidderId: 'leader',
+              maxAmount: 200,
+              isActive: true,
+            }),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(auction);
+
+      const res: any = await service.placeBid('auction-1', 'challenger', 130);
+      expect(res.currentPrice).toBe(140);
+      expect(res.bidsCount).toBe(3);
+      expect(res.latestBid.bidder.id).toBe('leader');
+      expect(res.maxAmount).toBeUndefined();
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        OutboxEvent,
+        expect.objectContaining({
+          eventType: OutboxEventType.BID_PLACED,
+          payload: expect.objectContaining({
+            outbidUserId: 'challenger',
+            amount: 140,
+          }),
+        }),
+      );
+    });
+
+    it('placeProxyBid defends an existing higher proxy bid and never leaks maxAmount on auction', async () => {
+      const auction = makeAuction({
+        status: AuctionStatus.ACTIVE,
+        auctionType: AuctionType.MANUAL,
+        startingPrice: 100,
+        currentPrice: 100,
+        minBidIncrement: 10,
+        bidsCount: 1,
+      });
+      const qr = {
+        connect: jest.fn(),
+        startTransaction: jest.fn(),
+        commitTransaction: jest.fn(),
+        rollbackTransaction: jest.fn(),
+        release: jest.fn(),
+        manager: {
+          findOne: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'challenger', name: 'Bob', isActive: true })
+            .mockResolvedValueOnce(auction)
+            .mockResolvedValueOnce({
+              id: 'bid-1',
+              amount: 100,
+              bidder: { id: 'leader', name: 'Alice', avatarUrl: null },
+            })
+            .mockResolvedValueOnce(null) // no existing own proxy
+            .mockResolvedValueOnce({
+              id: 'proxy-leader',
+              auctionId: 'auction-1',
+              bidderId: 'leader',
+              maxAmount: 250,
+              isActive: true,
+            }),
+          save: jest.fn((_e, x) => Promise.resolve(x)),
+          create: jest.fn((_e, x) => x),
+        },
+      };
+      dataSource.createQueryRunner.mockReturnValueOnce(qr);
+      repo.findOne.mockResolvedValue(auction);
+
+      const res = await service.placeProxyBid('auction-1', 'challenger', 180);
+      expect(res.bidPlaced).toBe(true);
+      expect(res.auction.currentPrice).toBe(190);
+      expect((res.auction as any).maxAmount).toBeUndefined();
+      expect(res.myProxyBid).toEqual(
+        expect.objectContaining({
+          auctionId: 'auction-1',
+          maxAmount: 180,
+          isActive: true,
+          isLeading: false,
+        }),
+      );
+      expect(qr.manager.save).toHaveBeenCalledWith(
+        ProxyBid,
+        expect.objectContaining({ bidderId: 'challenger', maxAmount: 180 }),
+      );
     });
   });
 });

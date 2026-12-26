@@ -25,6 +25,8 @@ describe('API Pipeline & Guards (E2E)', () => {
     create: jest.fn(),
     remove: jest.fn().mockResolvedValue(undefined),
     placeBidWithMeta: jest.fn(),
+    placeProxyBid: jest.fn(),
+    getMyProxyBid: jest.fn(),
     markAsPaid: jest.fn().mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       status: 'sold',
@@ -185,5 +187,33 @@ describe('API Pipeline & Guards (E2E)', () => {
     expect(res.headers['idempotency-replayed']).toBe('true');
     expect(res.body).toEqual(cached);
     expect(auctionsGatewayServerMock.to).not.toHaveBeenCalled();
+  });
+
+  it('POST /auctions/:id/proxy-bid broadcasts bidPlaced and GET /proxy-bid/mine returns caller max bid', async () => {
+    const auctionId = '11111111-1111-4111-8111-111111111111';
+    const result = {
+      auction: { id: auctionId, currentPrice: 110, bidsCount: 2 },
+      bidPlaced: true,
+      myProxyBid: { auctionId, maxAmount: 250, isActive: true, isLeading: true },
+    };
+    auctionsServiceMock.placeProxyBid.mockResolvedValueOnce(result);
+    auctionsServiceMock.getMyProxyBid.mockResolvedValueOnce(result.myProxyBid);
+
+    const postRes = await request(app.getHttpServer())
+      .post(`/auctions/${auctionId}/proxy-bid`)
+      .set('Authorization', 'Bearer mock')
+      .send({ maxAmount: 250 })
+      .expect(201);
+
+    expect(postRes.body).toEqual(result);
+    expect(auctionsGatewayServerMock.to).toHaveBeenCalledWith(`auction-${auctionId}`);
+    expect(auctionsGatewayServerMock.emit).toHaveBeenCalledWith('bidPlaced', result.auction);
+
+    const mineRes = await request(app.getHttpServer())
+      .get(`/auctions/${auctionId}/proxy-bid/mine`)
+      .set('Authorization', 'Bearer mock')
+      .expect(200);
+
+    expect(mineRes.body).toEqual(result.myProxyBid);
   });
 });
