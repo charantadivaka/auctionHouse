@@ -107,3 +107,19 @@ jobs:
           build-args: |
             NEXT_PUBLIC_API_URL=http://localhost:3001
             NEXT_PUBLIC_SOCKET_URL=http://localhost:3001
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Audit backend production dependencies
+        working-directory: backend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+      - name: Audit frontend production dependencies
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

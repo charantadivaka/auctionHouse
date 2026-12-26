@@ -43,11 +43,25 @@ npm run dev
 
 ## Features
 - Two-step email OTP authentication, JWT access + rotating SHA-256-backed refresh tokens, Google OAuth, email verification, and password reset
-- Real-time bidding and live auction chat over Socket.IO with per-socket rate limiting
-- Concurrency control with PostgreSQL pessimistic row locks (`pessimistic_write`)
-- Anti-sniper extensions (extends timed auctions by 30s if a bid arrives in the last 30s)
-- Automated auction activation and resolution with BullMQ delayed jobs
-- Watchlist, seller ratings, user profiles/following, notifications, and admin moderation dashboard
+- Startup environment validation (`class-validator` schema) and PostgreSQL `CHECK` constraints across auctions, bids, users, outbox, and payment tables
+- Real-time bidding and live auction chat over Socket.IO with atomic Redis Lua rate limiting and Redis TTL-backed distributed presence
+- Concurrency control with PostgreSQL pessimistic row locks (`pessimistic_write`), idempotent bid placement (`Idempotency-Key`), and capped anti-snipe extensions
+- Server-side eBay-style proxy/auto-bidding engine (secret `maxAmount` with earlier-bidder tie-breaking) and atomic Buy-It-Now instant purchase
+- Transactional Outbox pattern with `FOR UPDATE SKIP LOCKED` relay worker, exponential backoff, dead-lettering, and Redis step idempotency markers
+- PaymentProvider abstraction with explicit payment state machine, HMAC-signed idempotent webhooks, balanced double-entry ledger, and live `paymentUpdated` events
+- PostgreSQL `tsvector` + `pg_trgm` full-text/fuzzy search, opt-in keyset cursor pagination, and direct pre-signed Cloudinary uploads (`POST /uploads/presign`)
+- Server-authoritative countdown clock sync (`GET /health/time`), WebSocket reconnect resync, and OpenAPI-generated frontend TypeScript types (`npm run openapi:export` / `npm run types:check`)
+- Immutable append-only admin `audit_logs` table (DB trigger enforced) with `GET /admin/audit-logs`
+- Observability: structured JSON logging (`LOG_FORMAT=json`) with `x-request-id` correlation, Prometheus `/metrics`, and split `/health/live` + `/health/ready` probes with graceful SIGTERM drain
+
+## Load Testing & Multi-Replica Scaling
+```bash
+# Run k6 hot-auction contention + watcher fan-out benchmark
+k6 run -e BASE_URL=http://localhost:3001 -e AUCTION_ID=<uuid> -e TOKEN=<jwt> load-tests/hot-auction.js
+
+# Run 2 backend replicas behind Nginx with shared Postgres & Redis
+docker compose -f docker-compose.yml -f docker-compose.multi-replica.yml up --build
+```
 
 ## Testing
 ```bash

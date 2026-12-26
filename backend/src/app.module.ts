@@ -22,6 +22,7 @@ import { MailModule } from './mail/mail.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { HealthModule } from './health/health.module';
 import { RedisModule } from './common/redis/redis.module';
+import { ObservabilityModule } from './common/observability/observability.module';
 import { OutboxModule } from './outbox/outbox.module';
 import { PaymentsModule } from './payments/payments.module';
 import { validateEnv } from './common/utils/env.util';
@@ -32,6 +33,7 @@ import { validateEnv } from './common/utils/env.util';
       isGlobal: true,
       validate: validateEnv,
     }),
+    ObservabilityModule,
     RedisModule,
     ServeStaticModule.forRoot({
       rootPath: join(process.cwd(), 'uploads'),

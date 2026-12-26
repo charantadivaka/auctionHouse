@@ -64,4 +64,15 @@ describe('HealthController', () => {
     expect(res.epochMs).toBeLessThanOrEqual(after);
     expect(new Date(res.serverTime).getTime()).toBe(res.epochMs);
   });
+
+  it('splits liveness and readiness probes and rejects readiness while draining', async () => {
+    expect(controller.checkLiveness()).toEqual(expect.objectContaining({ status: 'ok' }));
+    expect(await controller.checkReadiness()).toEqual(
+      expect.objectContaining({ status: 'ok', database: 'up', redis: 'up' }),
+    );
+
+    controller.beforeApplicationShutdown();
+    await expect(controller.checkReadiness()).rejects.toThrow(ServiceUnavailableException);
+    expect(controller.checkLiveness().status).toBe('ok');
+  });
 });

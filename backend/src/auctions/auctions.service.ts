@@ -31,6 +31,7 @@ import { CloudinaryService } from '../uploads/cloudinary.service';
 import { enqueueOutboxEvent } from '../outbox/outbox.helper';
 import { OUTBOX_AGGREGATE_AUCTION, OutboxEventType } from '../outbox/outbox-event.types';
 import { OutboxRelayService } from '../outbox/outbox-relay.service';
+import { MetricsService } from '../common/observability/metrics.service';
 import { escapeLikePattern } from '../common/utils/sql.util';
 import { decodeCursor, encodeCursor } from '../common/utils/cursor.util';
 import { sanitizeAuction as sanitizeAuctionPayload } from '../common/utils/auction-sanitizer.util';
@@ -59,6 +60,7 @@ export class AuctionsService {
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
     @Optional() private readonly cloudinaryService?: CloudinaryService,
     @Optional() private readonly outboxRelayService?: OutboxRelayService,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   private toCents(value: number | string): number {
@@ -726,6 +728,12 @@ export class AuctionsService {
     amount: number,
     options: { idempotencyKey?: string } = {},
   ): Promise<PlaceBidResult> {
+    const bidStartNs = process.hrtime.bigint();
+    const recordBidMetric = (outcome: 'placed' | 'replayed' | 'error') => {
+      const durationMs = Number(process.hrtime.bigint() - bidStartNs) / 1_000_000;
+      this.metricsService?.recordBid(outcome, durationMs);
+    };
+
     if (
       typeof amount !== 'number' ||
       isNaN(amount) ||
@@ -733,6 +741,7 @@ export class AuctionsService {
       amount <= 0 ||
       amount > 99_999_999.99
     ) {
+      recordBidMetric('error');
       throw new BadRequestException('Bid amount must be between $0.01 and $99,999,999.99');
     }
     const normalizedAmount = Math.round(amount * 100) / 100;
@@ -797,6 +806,7 @@ export class AuctionsService {
             );
           }
           await queryRunner.rollbackTransaction();
+          recordBidMetric('replayed');
           return {
             auction: existingKey.responsePayload as unknown as Auction,
             replayed: true,
@@ -965,21 +975,25 @@ export class AuctionsService {
         });
         if (existingKey) {
           if (existingKey.requestHash !== requestHash) {
+            recordBidMetric('error');
             throw new ConflictException(
               'Idempotency-Key was already used with a different bid request',
             );
           }
+          recordBidMetric('replayed');
           return {
             auction: existingKey.responsePayload as unknown as Auction,
             replayed: true,
           };
         }
       }
+      recordBidMetric('error');
       throw error;
     } finally {
       await queryRunner.release();
     }
 
+    recordBidMetric('placed');
     // Opportunistic immediate drain after commit; failures are safely retried by OutboxProcessor
     await this.outboxRelayService?.processPendingEvents().catch(() => null);
 

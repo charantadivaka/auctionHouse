@@ -3,6 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { DataSource } from 'typeorm';
+import { MetricsService } from '../common/observability/metrics.service';
 import { AuctionStatus } from '../auctions/auction.entity';
 import { NotificationType } from '../notifications/notification.entity';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
@@ -30,6 +31,7 @@ export class OutboxRelayService {
     private readonly notificationsService: NotificationsService,
     private readonly notificationsGateway: NotificationsGateway,
     @Optional() @Inject('REDIS_CLIENT') private readonly redis?: Redis,
+    @Optional() private readonly metricsService?: MetricsService,
   ) {}
 
   computeBackoffMs(attempts: number): number {
@@ -128,6 +130,8 @@ export class OutboxRelayService {
         }
       }
     }
+
+    this.metricsService?.recordOutboxBatch({ processed, retried, deadLettered });
 
     return {
       claimed: events.length,

@@ -11,9 +11,11 @@ import { parseTrustProxySetting } from './common/utils/proxy.util';
 import { createSecurityHeadersMiddlewares } from './common/utils/helmet.util';
 import { SwaggerModule } from '@nestjs/swagger';
 import { buildSwaggerDocument } from './openapi-builder';
+import { StructuredLoggerService } from './common/observability/structured-logger.service';
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const logger = new StructuredLoggerService();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger });
 
   const configService = app.get(ConfigService);
   const trustProxy = parseTrustProxySetting(
