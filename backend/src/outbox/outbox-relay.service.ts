@@ -21,6 +21,18 @@ const OUTBOX_MAX_BACKOFF_MS = 10 * 60 * 1000;
 const OUTBOX_BASE_BACKOFF_MS = 2_000;
 const STALE_PROCESSING_AFTER_MS = 5 * 60 * 1000;
 
+/**
+ * TypeORM's PostgresQueryRunner returns `[rows, rowCount]` for UPDATE/DELETE ... RETURNING
+ * queries instead of a flat rows array. Unwrap that tuple safely when present.
+ */
+function extractReturnedRows<T>(raw: unknown): T[] {
+  if (!Array.isArray(raw)) return [];
+  if (raw.length === 2 && Array.isArray(raw[0]) && typeof raw[1] === 'number') {
+    return raw[0] as T[];
+  }
+  return raw as T[];
+}
+
 @Injectable()
 export class OutboxRelayService {
   private readonly logger = new Logger(OutboxRelayService.name);
@@ -35,13 +47,14 @@ export class OutboxRelayService {
   ) {}
 
   computeBackoffMs(attempts: number): number {
-    const exponent = Math.max(0, attempts - 1);
+    const safeAttempts = Number.isFinite(attempts) && attempts > 0 ? Math.floor(attempts) : 1;
+    const exponent = Math.max(0, safeAttempts - 1);
     return Math.min(OUTBOX_BASE_BACKOFF_MS * 2 ** exponent, OUTBOX_MAX_BACKOFF_MS);
   }
 
   async claimPendingEvents(limit: number = 50): Promise<OutboxEvent[]> {
     const safeLimit = Math.min(200, Math.max(1, Number(limit) || 50));
-    const rows = await this.dataSource.query(
+    const raw = await this.dataSource.query(
       `
       WITH claimed AS (
         SELECT "id"
@@ -62,14 +75,14 @@ export class OutboxRelayService {
       `,
       [OutboxEventStatus.PENDING, safeLimit, OutboxEventStatus.PROCESSING],
     );
-    return Array.isArray(rows) ? rows : [];
+    return extractReturnedRows<OutboxEvent>(raw);
   }
 
   async requeueStaleProcessingEvents(
     staleAfterMs: number = STALE_PROCESSING_AFTER_MS,
   ): Promise<number> {
     const cutoff = new Date(Date.now() - staleAfterMs);
-    const rows = await this.dataSource.query(
+    const raw = await this.dataSource.query(
       `
       UPDATE "outbox_events"
       SET "status" = CASE
@@ -90,7 +103,7 @@ export class OutboxRelayService {
         cutoff,
       ],
     );
-    return Array.isArray(rows) ? rows.length : 0;
+    return extractReturnedRows<{ id: string }>(raw).length;
   }
 
   async processPendingEvents(limit: number = 50): Promise<{

@@ -63,6 +63,32 @@ describe('OutboxRelayService', () => {
     expect(params).toEqual([OutboxEventStatus.PENDING, 25, OutboxEventStatus.PROCESSING]);
   });
 
+  it('unwraps TypeORM PostgresDriver [rows, rowCount] tuples for UPDATE ... RETURNING', async () => {
+    dataSource.query.mockResolvedValueOnce([[{ id: 'evt-pg-1' }], 1]);
+    expect(await service.claimPendingEvents(10)).toEqual([{ id: 'evt-pg-1' }]);
+
+    dataSource.query.mockResolvedValueOnce([[], 0]);
+    expect(await service.claimPendingEvents(10)).toEqual([]);
+
+    dataSource.query.mockResolvedValueOnce([[{ id: 'stale-1' }, { id: 'stale-2' }], 2]);
+    expect(await service.requeueStaleProcessingEvents()).toBe(2);
+
+    dataSource.query.mockResolvedValueOnce([[], 0]);
+    expect(await service.requeueStaleProcessingEvents()).toBe(0);
+  });
+
+  it('processes zero rows cleanly when Postgres returns [[], 0] without triggering markFailed', async () => {
+    dataSource.query
+      .mockResolvedValueOnce([[], 0]) // requeueStaleProcessingEvents
+      .mockResolvedValueOnce([[], 0]); // claimPendingEvents
+
+    const summary = await service.processPendingEvents(50);
+
+    expect(summary).toEqual({ claimed: 0, processed: 0, retried: 0, deadLettered: 0 });
+    expect(dataSource.query).toHaveBeenCalledTimes(2);
+    expect(notificationsService.create).not.toHaveBeenCalled();
+  });
+
   it('dispatches BidPlaced events (job reschedule + outbid + seller notifications) and marks processed', async () => {
     const extendedEnd = Date.now() + 30_000;
     const prevEnd = Date.now() + 5_000;
@@ -223,5 +249,7 @@ describe('OutboxRelayService', () => {
     expect(service.computeBackoffMs(2)).toBe(4_000);
     expect(service.computeBackoffMs(3)).toBe(8_000);
     expect(service.computeBackoffMs(20)).toBe(10 * 60 * 1000);
+    expect(service.computeBackoffMs(NaN)).toBe(2_000);
+    expect(service.computeBackoffMs(undefined as any)).toBe(2_000);
   });
 });
