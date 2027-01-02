@@ -75,8 +75,9 @@ async function bootstrap() {
     Logger.warn(`Category seeding skipped: ${e.message}`, 'Bootstrap');
   }
 
-  const port = configService.get<number>('APP_PORT', 3001);
-
+const port = Number(
+  process.env.PORT ?? configService.get<number>('APP_PORT', 3001),
+);
   // Swagger API docs — only in non-production environments
   if (configService.get<string>('NODE_ENV') !== 'production') {
     const document = buildSwaggerDocument(app);
@@ -89,7 +90,7 @@ async function bootstrap() {
     Logger.log('Swagger docs available at http://localhost:' + port + '/api/docs', 'Bootstrap');
   }
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
 
   Logger.log(`Backend is running on http://localhost:${port}`, 'Bootstrap');
 }
